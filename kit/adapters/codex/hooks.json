@@ -1,6 +1,18 @@
 {
   "description": "agentic-ops guard: blocks agent attribution lines, identity changes, hook bypass, sleep-loop polling; asks before destructive commands",
   "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B -I .codex/hooks/route_prompt.py",
+            "commandWindows": "python -B -I .codex\\hooks\\route_prompt.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash",

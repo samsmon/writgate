@@ -11,6 +11,10 @@ Guard for shell commands (`Bash` tool) through Codex's PreToolUse hook. Status: 
 
 Hooks are on by default; `[features] hooks = false` in `config.toml` turns them off.
 
+## Model routing
+
+Copy `route_prompt.py` and `model-routing.md` to `.codex/hooks/` as well. The `UserPromptSubmit` hook adds the table to each prompt so the model can suggest a model tier and reasoning effort. Advice only; not tested in a real Codex session.
+
 ## Behavior and limits
 
 - Deny: exit 2 with the reason on stderr. Allow: silent exit 0.

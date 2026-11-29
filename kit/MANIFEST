@@ -38,6 +38,8 @@ tool:claude|copy|skills/security-audit/validate-coverage-ledger.test.cjs|.claude
 tool:claude|copy|skills/security-audit/validate-findings.cjs|.claude/skills/security-audit/validate-findings.cjs
 tool:claude|copy|skills/security-audit/validate-findings.test.cjs|.claude/skills/security-audit/validate-findings.test.cjs
 tool:codex|copy|adapters/codex/guard.py|.codex/hooks/guard.py
+tool:codex|copy|adapters/codex/route_prompt.py|.codex/hooks/route_prompt.py
+tool:codex|copy|adapters/codex/model-routing.md|.codex/hooks/model-routing.md
 tool:codex|merge-json|adapters/codex/hooks.json|.codex/hooks.json
 tool:cursor|copy|adapters/cursor/guard.py|.cursor/hooks/guard.py
 tool:cursor|merge-json|adapters/cursor/hooks.json|.cursor/hooks.json

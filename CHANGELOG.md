@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Model routing (Codex)**: a `UserPromptSubmit` hook adds a tier and reasoning effort table (no model names) with the running model. Advice only; built from the documentation, not tested in a real Codex session.
 - **Model routing (Antigravity)**: a `PreInvocation` hook adds a Hydrogen model table on the first model call of each turn, with the running model name. Advice only.
 - **Model routing (Claude Code)**: a `UserPromptSubmit` hook adds `.claude/hooks/model-routing.md` to each prompt. The running model suggests another model or reasoning level when the task calls for it, and sets `model` and `effort` when it starts a worker. Advice only: nothing is enforced or switched automatically.
 - **`--pin` works from a lone `install.py`**: the bootstrap downloads only that file, but it imports helper modules, so it stopped with `ModuleNotFoundError`. With `--pin` it now fetches the helpers from the same commit into a temporary folder and removes it on exit.
