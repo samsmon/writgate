@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Session naming support in prompt hooks (Claude Code & Antigravity)**: `claude/hooks/route_prompt.py` now reads an optional `session-naming.md` next to it (matching `adapters/antigravity/route_prompt.py`), inspects `$CLAUDE_CONFIG_DIR/sessions/*.json` and `transcript_path` (`custom-title`), and injects the naming rule plus Desktop/CLI guidance only when the session title lacks a valid `[Category]` prefix (including task slash commands).
 - **Model routing (Codex)**: a `UserPromptSubmit` hook adds a tier and reasoning effort table (no model names) with the running model. Advice only; built from the documentation, not tested in a real Codex session.
 - **Model routing (Antigravity)**: a `PreInvocation` hook adds a Hydrogen model table on the first model call of each turn, with the running model name. Advice only.
 - **Model routing (Claude Code)**: a `UserPromptSubmit` hook adds `.claude/hooks/model-routing.md` to each prompt. The running model suggests another model or reasoning level when the task calls for it, and sets `model` and `effort` when it starts a worker. Advice only: nothing is enforced or switched automatically.
