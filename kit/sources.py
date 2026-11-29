@@ -160,7 +160,7 @@ def _cmds(item):
 
 
 def _ours(item):
-    return any(("guard.py" in c or "session_start.py" in c or "agentic-ops-guard" in c) for c in _cmds(item))
+    return any(("guard.py" in c or "session_start.py" in c or "route_prompt.py" in c or "agentic-ops-guard" in c) for c in _cmds(item))
 
 
 def merge_json(dst, src):

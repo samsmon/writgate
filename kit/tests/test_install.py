@@ -209,6 +209,7 @@ try:
     ours = [h for h in pre if "guard.py" in json.dumps(h)]
     expect("merge: the old guard entry is upgraded in place, not duplicated", len(ours) == 1 and " -B " in ours[0]["hooks"][0]["command"])
     r = inst(p7, "--tools", "claude", "--modules", "guard", "--shell", "sh", "--visibility", "visible", "--apply")
+    expect("merge: the routing hook is registered once", json.dumps(s["hooks"].get("UserPromptSubmit", [])).count("route_prompt.py") == 1)
     expect("merge: second run changes nothing", "Nothing to do" in r.stdout)
 
     # ---- an installed v2.3.0 / v2.3.1 Antigravity entry (quoted one-liner) is replaced in place by the plain command

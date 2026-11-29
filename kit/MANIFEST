@@ -6,6 +6,8 @@
 core|copy|core/policy.py|scripts/agentic-ops/core/policy.py
 tool:claude|copy|claude/hooks/guard.py|.claude/hooks/guard.py
 tool:claude|copy|claude/hooks/session_start.py|.claude/hooks/session_start.py
+tool:claude|copy|claude/hooks/route_prompt.py|.claude/hooks/route_prompt.py
+tool:claude|copy|claude/hooks/model-routing.md|.claude/hooks/model-routing.md
 tool:claude|copy|claude/agents/worker.md|.claude/agents/worker.md
 tool:claude|merge-json|claude/settings.json|.claude/settings.json
 tool:claude|copy|skills/modular-code/SKILL.md|.claude/skills/modular-code/SKILL.md

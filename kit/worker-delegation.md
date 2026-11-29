@@ -77,6 +77,8 @@ Where the `scripts` module is installed, `scripts/agentic-ops/worker-check.*` do
 
 ## Choosing a worker
 
+In Claude Code, take the worker's model and effort from `claude/hooks/model-routing.md` (installed to `.claude/hooks/`).
+
 | Work | Worker |
 |---|---|
 | Analysis, reading, summarising | A headless run of another agent CLI in a read-only mode, answer to a file. See `kit/headless-delegation.md`. |
