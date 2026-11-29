@@ -169,7 +169,7 @@ def merge_json(dst, src):
         for k, v in src.items():
             if k not in out:
                 out[k] = v
-            elif k == "agentic-ops-guard":
+            elif k in ("agentic-ops-guard", "writgate-routing"):
                 out[k] = v  # our own named hook: upgrade in place
             else:
                 out[k] = merge_json(out[k], v)

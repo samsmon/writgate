@@ -11,5 +11,13 @@
         ]
       }
     ]
+  },
+  "writgate-routing": {
+    "PreInvocation": [
+      {
+        "command": "python -B -I hooks/route_prompt.py",
+        "timeout": 10
+      }
+    ]
   }
 }

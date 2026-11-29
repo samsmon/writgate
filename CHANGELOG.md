@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Model routing (Antigravity)**: a `PreInvocation` hook adds a Hydrogen model table on the first model call of each turn, with the running model name. Advice only.
 - **Model routing (Claude Code)**: a `UserPromptSubmit` hook adds `.claude/hooks/model-routing.md` to each prompt. The running model suggests another model or reasoning level when the task calls for it, and sets `model` and `effort` when it starts a worker. Advice only: nothing is enforced or switched automatically.
 - **`--pin` works from a lone `install.py`**: the bootstrap downloads only that file, but it imports helper modules, so it stopped with `ModuleNotFoundError`. With `--pin` it now fetches the helpers from the same commit into a temporary folder and removes it on exit.
 - **Safe upgrade and uninstall in `kit/install.*`**: a file the kit changed is now updated without `--force` when it still matches the hash in `INSTALLED.json` (line-ending conversion does not count as a change); a file you edited stays a conflict. New `--uninstall` (`-Uninstall`), a dry run until `--apply`, removes unchanged files, takes only the kit hook entries out of merged hook files and only the rules block out of `AGENTS.md`, and keeps changed files (`--force` removes them), files that were there before the install, ops logs and pointer lines. The receipt gains an optional `preexisting` list and keeps files from earlier installs that a later selection leaves out.
