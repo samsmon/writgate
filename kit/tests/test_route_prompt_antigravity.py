@@ -42,4 +42,14 @@ with tempfile.TemporaryDirectory() as d:
     rc, out = run({"invocationNum": 0}, shutil.copy(HOOK, d))
     expect("empty object when the table file is missing", rc == 0 and out == {})
 
+with tempfile.TemporaryDirectory() as d:
+    copied_hook = shutil.copy(HOOK, d)
+    shutil.copy(os.path.join(os.path.dirname(HOOK), "model-routing.md"), d)
+    with open(os.path.join(d, "session-naming.md"), "w", encoding="utf-8") as f:
+        f.write("Session naming: prefix with [Category].")
+    rc, out = run({"invocationNum": 0, "modelName": "gemini-4-hydrogen-medium"}, copied_hook)
+    text = message(out)
+    expect("optional session-naming.md injected on invocationNum 0", "Session naming: prefix with [Category]." in text)
+    expect("model routing still present with session-naming.md", "Running now: gemini-4-hydrogen-medium" in text)
+
 sys.exit(1 if fail else 0)

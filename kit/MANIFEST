@@ -47,6 +47,7 @@ tool:opencode|copy|adapters/opencode/agentic-ops-guard.js|.opencode/plugins/agen
 tool:antigravity|copy|adapters/antigravity/guard.py|.agents/hooks/guard.py
 tool:antigravity|copy|adapters/antigravity/route_prompt.py|.agents/hooks/route_prompt.py
 tool:antigravity|copy|adapters/antigravity/model-routing.md|.agents/hooks/model-routing.md
+tool:antigravity|copy|adapters/antigravity/session_title.py|.agents/hooks/session_title.py
 tool:antigravity|merge-json|adapters/antigravity/hooks.json|.agents/hooks.json
 tool:antigravity|copy|skills/modular-code/SKILL.md|.agent/skills/modular-code/SKILL.md
 tool:antigravity|copy|skills/worker-delegation/SKILL.md|.agent/skills/worker-delegation/SKILL.md

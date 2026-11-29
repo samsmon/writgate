@@ -7,7 +7,9 @@ import json
 import os
 import sys
 
-TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model-routing.md")
+HERE = os.path.dirname(os.path.abspath(__file__))
+TABLE = os.path.join(HERE, "model-routing.md")
+NAMING = os.path.join(HERE, "session-naming.md")
 
 
 def main():
@@ -17,6 +19,11 @@ def main():
         if data.get("invocationNum") == 0:
             with open(TABLE, encoding="utf-8") as f:
                 text = f.read()
+            if os.path.isfile(NAMING):
+                with open(NAMING, encoding="utf-8") as f:
+                    extra = f.read().strip()
+                if extra:
+                    text = text.rstrip() + "\n\n" + extra + "\n"
             if data.get("modelName"):
                 text += f"\nRunning now: {data['modelName']}\n"
             out = {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
