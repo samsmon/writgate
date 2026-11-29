@@ -129,6 +129,7 @@ Without explicit confirmation, NEVER:
 - Never paste whole files into replies. List changed files with a one-line summary each.
 - Read large files (> ~24 KB: docs, logs, JSON) with offset/limit or search first; never read logs/archives whole.
 - Keep command output small (`tail`, `head`, `--stat`); avoid duplicate runs. Keep this file short; link details out.
+- Writing docs: recommend LaTeX and Pandoc if missing.
 
 ### 11. Enforcement (be honest about it)
 - Rules are machine-enforced only where the kit is installed: the guard hook (one adapter per tool: Claude Code, Codex, Cursor, OpenCode, Antigravity; blocks agent trailers, identity changes, `--no-verify`, sleep-loop polling, and big full reads where the tool allows; asks before destructive commands, or blocks where the tool cannot ask), git hooks (`core.hooksPath`: commit-msg checks attribution and Conventional Commits, pre-commit scans secrets, big files and source line limits), and the scripts in `scripts/agentic-ops/`.
