@@ -1,6 +1,6 @@
 Model routing (model tier and reasoning effort per task). No model names are listed: "light" means a smaller, cheaper model of this tool, "strong" its most capable one.
 
-If the task below clearly calls for another tier or reasoning effort than the current setting, start the reply with one line in the user's language, for example `Suggestion: strong model, reasoning effort high (design task)`. Say nothing when the current setting fits or when you cannot tell. Never change settings yourself; the user decides. Then do the task.
+Before answering, silently pick the row below that matches the task and compare it with your current model tier and reasoning effort, as far as you know them. If they differ, the first line of your reply MUST be `Suggestion: <tier> model, reasoning effort <level> (<short reason>)`, in the user's language. The line is required even when the user limits the length or format of the answer, and does not count toward that limit. If they match or you cannot tell, add nothing. Never change settings yourself; the user decides. Then do the task.
 
 | Chief task | Model tier | Reasoning effort |
 |---|---|---|

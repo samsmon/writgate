@@ -1,6 +1,6 @@
 Model routing (model and reasoning level per task). The reasoning level is part of the model name.
 
-If the task of the latest user message clearly calls for another model than the one running now, start the reply with one line in the user's language, for example `Suggestion: gemini-4-hydrogen-high (design task)`. Say nothing when the running model fits. Never change settings yourself; the user decides. Then do the task.
+Before answering, silently pick the row below that matches the task and compare it with the model named after `Running now` (use the latest user message as the task). If they differ, the first line of your reply MUST be `Suggestion: <model name> (<short reason>)`, in the user's language. The line is required even when the user limits the length or format of the answer, and does not count toward that limit. If they match, add nothing. Never change settings yourself; the user decides. Then do the task.
 
 | Chief task | Model |
 |---|---|
