@@ -64,7 +64,8 @@ class ApprovalManager:
         context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Generate a cryptographically secure one-time token and write approval request."""
-        token = secrets.token_urlsafe(32)
+        # Hex, not URL-safe base64: a leading "-" breaks "--token <value>".
+        token = secrets.token_hex(32)
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
         record = {

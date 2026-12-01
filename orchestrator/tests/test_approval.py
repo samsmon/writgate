@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from orchestrator.cli.main import main
 from orchestrator.core.coordinator import OrchestratorCoordinator
@@ -104,6 +105,32 @@ class TestApproval(unittest.TestCase):
         self.assertEqual(res["status"], "denied")
         self.assertEqual(res["reason"], "Unsafe changes")
         self.assertTrue(res["consumed"])
+
+    def test_cli_accepts_token_for_dash_leading_random_bytes(self) -> None:
+        # 0xf8 bytes encode to a leading "-" in URL-safe base64. argparse reads
+        # such a value as an option when passed as "--token <value>".
+        from orchestrator.core.state_machine import ActorRole, TaskState
+
+        self.coord.submit_plan(self.plan)
+        t_id = self.plan["tasks"][0]["task_id"]
+        for state, role in (
+            (TaskState.READY, ActorRole.ORCHESTRATOR),
+            (TaskState.RUNNING, ActorRole.ORCHESTRATOR),
+            (TaskState.COMPLETED, ActorRole.WORKER),
+            (TaskState.VERIFIED, ActorRole.GOVERNANCE),
+        ):
+            self.coord.task_manager.update_task_status(t_id, state, role)
+        with patch("secrets.token_bytes", return_value=b"\xf8" * 32):
+            token = self.approval_mgr.request_approval(t_id)["token"]
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            try:
+                main(["--root", str(self.root), "approval", "grant", t_id, "--token", token])
+            except SystemExit:
+                pass
+        self.assertTrue(buf.getvalue(), "CLI rejected the arguments")
+        self.assertTrue(json.loads(buf.getvalue())["ok"], buf.getvalue())
 
     def test_cli_approval_show_and_grant(self) -> None:
         from orchestrator.core.state_machine import ActorRole, TaskState

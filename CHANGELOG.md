@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Approval token no longer starts with `-`**: `request_approval` used URL-safe base64, so about 1 token in 64 began with `-` and `--token <value>` failed with `expected one argument`. Tokens are now 64 hex characters (same 256 bits). A pending request created earlier keeps its old token; pass it as `--token=<value>`.
 - **LaTeX and Pandoc recommendation**: the rules block (section 10) tells the agent to recommend LaTeX and Pandoc when it writes docs and they are missing. Advice only: no hook checks or installs them, and existing installs get it on upgrade.
 - **Session naming support in prompt hooks (Claude Code & Antigravity)**: `claude/hooks/route_prompt.py` now reads an optional `session-naming.md` next to it (matching `adapters/antigravity/route_prompt.py`), inspects `$CLAUDE_CONFIG_DIR/sessions/*.json` and `transcript_path` (`custom-title`), and injects the naming rule plus Desktop/CLI guidance only when the session title lacks a valid `[Category]` prefix (including task slash commands).
 - **Model routing (Codex)**: a `UserPromptSubmit` hook adds a tier and reasoning effort table (no model names) with the running model. Advice only; built from the documentation, not tested in a real Codex session.
