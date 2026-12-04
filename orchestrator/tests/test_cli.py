@@ -14,6 +14,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from orchestrator.cli.main import main
+from orchestrator.tests.tty_helper import person_at_terminal
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
@@ -23,6 +24,7 @@ INVALID_FIXTURE = REPO_ROOT / "kit" / "tests" / "fixtures" / "contracts" / "plan
 
 class TestCLI(unittest.TestCase):
     def setUp(self) -> None:
+        person_at_terminal(self)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
 

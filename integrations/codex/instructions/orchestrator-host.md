@@ -21,7 +21,7 @@ The orchestrator executes workers within the live shared repository workspace:
 Workers and host assistants are strictly forbidden from self-certifying or approving tasks:
 - Process exit code `0` transitions a task only to `completed`.
 - Governance checks (diff scope inspection and verification command runs) transition a task to `verified`.
-- Unlocking downstream tasks in the workflow dependency graph requires explicit human authorization via `python -m orchestrator.cli.main task approve <task-id> --token <token>`.
+- Unlocking downstream tasks in the workflow dependency graph requires explicit human authorization: a person runs `python -m orchestrator.cli.main task approve <task-id>` in their own terminal and types the task id. The command is refused without an interactive terminal; never run it from the host session.
 - If out-of-scope edits or failing verification commands occur, the task is marked `blocked`. Present the diff clearly to the user without automatically reverting files.
 
 ## 4. Hook Configuration

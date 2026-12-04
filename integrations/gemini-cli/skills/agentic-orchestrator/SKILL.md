@@ -102,13 +102,10 @@ During execution, the orchestrator:
 
 Workers and host assistants are strictly forbidden from self-approving tasks:
 - When a task reaches `verified`, it pauses at an approval gate.
-- Inspect the approval request:
+- Tell the human user which task is waiting. Approval commands are refused unless a person is at an interactive terminal, so a host session cannot run them.
+- The person runs this in their own terminal and types the task id when asked (no token is stored on disk or shown to the host):
   ```bash
-  python -m orchestrator.cli.main approval show <task_id>
-  ```
-- Prompt the human user for approval. Provide the command or apply the single-use token:
-  ```bash
-  python -m orchestrator.cli.main task approve <task_id> --token <token>
+  python -m orchestrator.cli.main task approve <task_id>
   ```
 - Downstream dependent tasks are only unlocked once approval is granted.
 

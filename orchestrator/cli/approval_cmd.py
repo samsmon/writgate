@@ -21,6 +21,21 @@ from orchestrator.core.state_machine import ActorRole, TaskState
 from orchestrator.governance.approval import ensure_interactive_environment
 
 
+def confirm_by_typing(task_id: str, token: str | None) -> bool:
+    """With no token, make the person type the task id at the terminal.
+
+    Returns True when typing replaced the token. Raises ValueError (via the terminal
+    check) before any prompt is shown when nobody can type.
+    """
+    if token:
+        return False
+    ensure_interactive_environment()
+    typed = input(f"Type the task id ({task_id}) to confirm: ").strip()
+    if typed != task_id:
+        raise ValueError("Confirmation did not match the task id; nothing was changed")
+    return True
+
+
 def handle_approval_show(args: argparse.Namespace, coord: OrchestratorCoordinator) -> None:
     try:
         ensure_interactive_environment()
@@ -60,10 +75,12 @@ def handle_approval_grant(args: argparse.Namespace, coord: OrchestratorCoordinat
 
     try:
         approver = getattr(args, "approver", None) or "human"
+        confirmed = confirm_by_typing(args.task_id, args.token)
         appr_res = coord.approval_manager.grant_approval(
             task_id=args.task_id,
             token=args.token,
             approver=approver,
+            human_confirmed=confirmed,
         )
         coord.task_manager.update_task_status(
             args.task_id, TaskState.APPROVED, ActorRole.HUMAN
@@ -107,11 +124,13 @@ def handle_approval_deny(args: argparse.Namespace, coord: OrchestratorCoordinato
     try:
         reason = getattr(args, "reason", "") or "Denied by user"
         approver = getattr(args, "approver", None) or "human"
+        confirmed = confirm_by_typing(args.task_id, args.token)
         appr_res = coord.approval_manager.deny_approval(
             task_id=args.task_id,
             token=args.token,
             reason=reason,
             approver=approver,
+            human_confirmed=confirmed,
         )
         coord.task_manager.update_task_status(
             args.task_id, TaskState.BLOCKED, ActorRole.HUMAN
@@ -152,12 +171,12 @@ def register_approval_subparser(subparsers: argparse._SubParsersAction[Any]) -> 
     # approval grant
     p_grant = app_subs.add_parser("grant", help="Grant approval using one-time token")
     p_grant.add_argument("task_id", help="Task ID")
-    p_grant.add_argument("--token", required=True, help="One-time cryptographic approval token")
+    p_grant.add_argument("--token", help="Approval token, or leave out to type the task id at the terminal")
     p_grant.add_argument("--approver", default="human", help="Approver identity")
 
     # approval deny
     p_deny = app_subs.add_parser("deny", help="Deny task approval using one-time token")
     p_deny.add_argument("task_id", help="Task ID")
-    p_deny.add_argument("--token", required=True, help="One-time cryptographic approval token")
+    p_deny.add_argument("--token", help="Approval token, or leave out to type the task id at the terminal")
     p_deny.add_argument("--reason", default="", help="Reason for denial")
     p_deny.add_argument("--approver", default="human", help="Approver identity")

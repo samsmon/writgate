@@ -75,5 +75,6 @@ flowchart LR
 ### 2.6 Human Approval Bypass Prevention
 - **Threat**: An autonomous agent invokes `agentic approval grant <task_id>` to approve its own plan or destructive changes.
 - **Mitigation**:
-  - Approval commands require interactive TTY input, a short-lived cryptographically random token displayed to the user out-of-band, or direct host UI confirmation.
+  - Approval commands (`show`, `grant`, `deny`, `task approve`, `budget approve`) are refused unless stdin is a real terminal. On Windows this asks the handle whether it is a console, because `isatty()` is also true for the NUL device that agent tools attach. The person confirms by typing the task id; the stored record keeps only a hash of the token and no plaintext.
+  - Residual risk: a process can allocate a pseudo-terminal (Linux and macOS) or attach to a console, so this is a strong barrier against host sessions and workers, not a proof against a determined local process. Do not rely on it where an agent runs as the same user with a terminal available.
   - Headless/worker execution environments are passed an environment flag `AGENTIC_NON_INTERACTIVE=1` that causes approval commands to reject execution immediately.

@@ -23,6 +23,7 @@ from orchestrator.core.coordinator import OrchestratorCoordinator
 from orchestrator.core.runner import TaskRunner
 from orchestrator.governance.budget import BudgetExceededError, validate_budget_config
 from orchestrator.tests.test_runner import MockAdapter, VALID_PLAN_FIXTURE
+from orchestrator.tests.tty_helper import person_at_terminal
 
 
 class UsageAdapter(MockAdapter):
@@ -49,6 +50,7 @@ def usage(tokens_in: int, tokens_out: int, cost: float | None = None) -> dict[st
 
 class TestBudgetGuard(unittest.TestCase):
     def setUp(self) -> None:
+        person_at_terminal(self)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
         self.coord = OrchestratorCoordinator(self.root)
@@ -206,7 +208,8 @@ class TestBudgetGuard(unittest.TestCase):
         with mock.patch.dict(os.environ, {"AGENTIC_NON_INTERACTIVE": "1"}):
             with self.assertRaises(ValueError):
                 self.coord.budget.grant_override(self.wf, extra_tokens=5000)
-        self.coord.budget.grant_override(self.wf, extra_tokens=5000, reason="approved by owner")
+        with mock.patch("orchestrator.governance.approval._stdin_is_tty", return_value=True):
+            self.coord.budget.grant_override(self.wf, extra_tokens=5000, reason="approved by owner")
         self.adapter.raw_output = usage(10, 10)
         self.runner.run_task("task-001")
         self.assertEqual(self.events("budget_override")[0]["details"]["reason"], "approved by owner")

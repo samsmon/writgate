@@ -27,6 +27,7 @@ import threading
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from orchestrator.cli.main import main
 from orchestrator.cli.mcp_server import MCPServer, handle_jsonrpc_message
@@ -75,23 +76,25 @@ class TestPhase123Evolution(unittest.TestCase):
         self.runner.run_task(t_id)
 
         # 1. Calling approve_task without token when pending approval exists MUST fail
-        with self.assertRaises(ValueError) as ctx:
-            self.coord.approve_task(t_id, token=None)
+        with patch("orchestrator.governance.approval._stdin_is_tty", return_value=True):
+            with self.assertRaises(ValueError) as ctx:
+                self.coord.approve_task(t_id, token=None)
         self.assertIn("Approval token is required", str(ctx.exception))
 
         # 2. Non-interactive worker environment cannot grant or deny approvals
-        req = self.coord.approval_manager.get_approval(t_id)
-        token = req["token"]
+        self.assertFalse(self.coord.approval_manager.get_approval(t_id).get("token"))
+        tty = patch("orchestrator.governance.approval._stdin_is_tty", return_value=True)
         os.environ["AGENTIC_NON_INTERACTIVE"] = "1"
         try:
-            with self.assertRaises(ValueError) as ctx2:
-                self.coord.approval_manager.grant_approval(t_id, token)
+            with tty, self.assertRaises(ValueError) as ctx2:
+                self.coord.approval_manager.grant_approval(t_id, human_confirmed=True)
             self.assertIn("AGENTIC_NON_INTERACTIVE=1", str(ctx2.exception))
         finally:
             os.environ.pop("AGENTIC_NON_INTERACTIVE", None)
 
-        # 3. Interactive human with valid token succeeds
-        res = self.coord.approve_task(t_id, token=token, approver="sam")
+        # 3. A person at a terminal who confirmed succeeds
+        with tty:
+            res = self.coord.approve_task(t_id, approver="sam", human_confirmed=True)
         self.assertEqual(res["status"], "approved")
 
     def test_phase1_active_lock_guard_blocks_mutating_shell_commands(self) -> None:

@@ -23,7 +23,7 @@ from orchestrator.core.state_machine import (
 )
 from orchestrator.core.task_manager import TaskManager
 from orchestrator.core.workflow_engine import WorkflowEngine
-from orchestrator.governance.approval import ApprovalManager
+from orchestrator.governance.approval import ApprovalManager, ensure_interactive_environment
 from orchestrator.governance.audit import AuditLogger
 from orchestrator.governance.budget import BudgetGuard
 from orchestrator.governance.lock import LockManager
@@ -273,18 +273,28 @@ class OrchestratorCoordinator:
         task_id: str,
         token: str | None = None,
         approver: str = "human",
+        human_confirmed: bool = False,
     ) -> dict[str, Any]:
         """Human approval grants task completion and unlocks downstream ready tasks."""
         task = self.task_manager.get_task(task_id)
         if not task:
             raise ValueError(f"Task '{task_id}' not found")
 
+        # A task that needs approval needs a person at a terminal, whether or not its
+        # record still exists: with the record deleted there is no token to check, so this
+        # is the gate that holds. Same rule as the runner uses when it requests approval.
+        plan_doc = self.storage.load_plan(task["workflow_id"]) or {}
+        if task.get("approval_required", plan_doc.get("approval_required", True)):
+            ensure_interactive_environment()
+
         if self.approval_manager.has_pending_approval(task_id):
-            if not token:
+            if not token and not human_confirmed:
                 raise ValueError(
                     f"Approval token is required to approve task '{task_id}' with a pending approval request"
                 )
-            self.approval_manager.grant_approval(task_id, token, approver)
+            self.approval_manager.grant_approval(
+                task_id, token, approver, human_confirmed=human_confirmed
+            )
 
         self.task_manager.update_task_status(
             task_id, TaskState.APPROVED, ActorRole.HUMAN

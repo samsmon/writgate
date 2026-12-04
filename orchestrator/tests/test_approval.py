@@ -29,6 +29,9 @@ VALID_PLAN_FIXTURE = REPO_ROOT / "kit" / "tests" / "fixtures" / "contracts" / "p
 
 class TestApproval(unittest.TestCase):
     def setUp(self) -> None:
+        tty = patch("orchestrator.governance.approval._stdin_is_tty", return_value=True)
+        tty.start()
+        self.addCleanup(tty.stop)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
         self.coord = OrchestratorCoordinator(self.root)
@@ -179,6 +182,83 @@ class TestApproval(unittest.TestCase):
         grant_env = json.loads(buf.getvalue())
         self.assertTrue(grant_env["ok"])
         self.assertEqual(grant_env["data"]["status"], "approved")
+
+
+TTY = "orchestrator.governance.approval._stdin_is_tty"
+
+
+class TestApprovalTerminalGate(unittest.TestCase):
+    """Approval needs a person at a terminal, whatever the environment says."""
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.root = Path(self.temp_dir.name)
+        self.coord = OrchestratorCoordinator(self.root)
+        plan = json.loads(VALID_PLAN_FIXTURE.read_text(encoding="utf-8"))
+        self.coord.submit_plan(plan)
+        self.t_id = plan["tasks"][0]["task_id"]
+        from orchestrator.core.state_machine import ActorRole, TaskState
+
+        for state, role in (
+            (TaskState.READY, ActorRole.ORCHESTRATOR),
+            (TaskState.RUNNING, ActorRole.ORCHESTRATOR),
+            (TaskState.COMPLETED, ActorRole.WORKER),
+            (TaskState.VERIFIED, ActorRole.GOVERNANCE),
+        ):
+            self.coord.task_manager.update_task_status(self.t_id, state, role)
+        self.req = self.coord.approval_manager.request_approval(self.t_id)
+
+    def _cli(self, *argv: str) -> dict:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            try:
+                main(["--root", str(self.root), *argv])
+            except SystemExit:
+                pass
+        return json.loads(buf.getvalue())
+
+    def test_pending_record_on_disk_has_no_plaintext_token(self) -> None:
+        path = self.coord.approval_manager._approval_file(self.t_id)
+        raw = path.read_text(encoding="utf-8")
+        self.assertNotIn(self.req["token"], raw)
+        self.assertFalse(json.loads(raw).get("token"))
+
+    def test_grant_is_refused_without_a_terminal_even_with_the_token(self) -> None:
+        with patch(TTY, return_value=False):
+            with self.assertRaises(ValueError) as ctx:
+                self.coord.approval_manager.grant_approval(self.t_id, self.req["token"])
+        self.assertIn("interactive terminal", str(ctx.exception))
+        self.assertTrue(self.coord.approval_manager.has_pending_approval(self.t_id))
+
+    def test_show_is_refused_without_a_terminal(self) -> None:
+        with patch(TTY, return_value=False):
+            env = self._cli("approval", "show", self.t_id)
+        self.assertFalse(env["ok"])
+        self.assertIn("interactive terminal", env["error"]["message"])
+
+    def test_cli_grant_by_typed_confirmation_needs_no_token(self) -> None:
+        with patch(TTY, return_value=True), patch("builtins.input", return_value=self.t_id):
+            env = self._cli("approval", "grant", self.t_id)
+        self.assertTrue(env["ok"], env)
+        self.assertEqual(env["data"]["status"], "approved")
+
+    def test_task_approve_without_a_terminal_is_refused_even_if_the_record_is_gone(self) -> None:
+        # A host session can delete the approval file. With no record there is no token to
+        # check, so the terminal check is the only gate left.
+        self.coord.approval_manager._approval_file(self.t_id).unlink()
+        with patch(TTY, return_value=False):
+            env = self._cli("task", "approve", self.t_id)
+        self.assertFalse(env["ok"], env)
+        self.assertIn("interactive terminal", env["error"]["message"])
+        status = self.coord.task_manager.get_task(self.t_id)["status"]
+        self.assertNotEqual(status, "approved")
+
+    def test_cli_grant_with_wrong_confirmation_changes_nothing(self) -> None:
+        with patch(TTY, return_value=True), patch("builtins.input", return_value="yes"):
+            env = self._cli("approval", "grant", self.t_id)
+        self.assertFalse(env["ok"])
+        self.assertTrue(self.coord.approval_manager.has_pending_approval(self.t_id))
 
 
 if __name__ == "__main__":

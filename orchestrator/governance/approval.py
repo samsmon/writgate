@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 import secrets
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +23,63 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _stdin_is_tty() -> bool:
+    """True when stdin is a real terminal, so a person can type at this process.
+
+    On Windows `isatty()` is also True for the NUL device that agent tools attach,
+    so the handle is asked whether it is a console. Any doubt counts as not a terminal.
+    """
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetStdHandle.restype = wintypes.HANDLE
+            kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            handle = kernel32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+            mode = wintypes.DWORD()
+            return bool(handle) and bool(kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+        return sys.stdin.isatty()
+    except Exception:
+        return False
+
+
 def ensure_interactive_environment() -> None:
-    """Reject approval operations when invoked from a headless worker environment."""
+    """Reject approval operations unless a person is at a terminal.
+
+    The environment marker only covers workers the orchestrator starts; an agent in a
+    host session never has it. A terminal is the check that does not depend on an
+    environment an agent can edit. It is not a hard boundary: a process can allocate a
+    pseudo-terminal.
+    """
     if os.environ.get("AGENTIC_NON_INTERACTIVE") == "1":
         raise ValueError(
             "Approval operations are forbidden in non-interactive worker sessions (AGENTIC_NON_INTERACTIVE=1)"
+        )
+    if not _stdin_is_tty():
+        raise ValueError(
+            "Approval operations need an interactive terminal (stdin is not a TTY). "
+            "A person must run the command in their own terminal."
+        )
+
+
+def _check_authorisation(
+    record: dict[str, Any], task_id: str, token: str | None, human_confirmed: bool
+) -> None:
+    """Raise ValueError unless the caller proves the approval is theirs to give."""
+    if human_confirmed:
+        return
+    if not token or not isinstance(token, str):
+        raise ValueError(f"Approval token is required to decide approval for task '{task_id}'")
+    stored_hash = record.get("token_hash")
+    if stored_hash:
+        valid = hmac.compare_digest(stored_hash, _hash_token(token))
+    else:  # record written before tokens were stored as a hash only
+        valid = hmac.compare_digest(record.get("token") or "", token)
+    if not valid:
+        raise ValueError(
+            f"Invalid approval token for task '{task_id}': token does not match active authorization request"
         )
 
 
@@ -68,38 +121,38 @@ class ApprovalManager:
         token = secrets.token_hex(32)
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
+        # Only the hash is stored. The token is returned to the caller in memory and is
+        # not written anywhere an agent could read it later.
         record = {
             "schema_version": "1.0",
             "task_id": task_id,
-            "token": token,
             "token_hash": _hash_token(token),
             "status": "pending",
             "created_at": now,
             "context": context or {},
             "prompt": (
                 f"Human approval required for task '{task_id}'. "
-                f"To grant approval, run: agentic approval grant {task_id} --token {token}"
+                f"A person grants it from their own terminal: agentic approval grant {task_id}"
             ),
         }
 
         path = self._approval_file(task_id)
         self._atomic_write(path, record)
-        return record
+        return {**record, "token": token}
 
     def grant_approval(
         self,
         task_id: str,
-        token: str,
+        token: str | None = None,
         approver: str = "human",
+        human_confirmed: bool = False,
     ) -> dict[str, Any]:
-        """Validate one-time token, atomically consume it, and record approval.
+        """Record approval after a terminal check and a token or a typed confirmation.
 
-        Raises ValueError if approval is missing, not pending, or token is invalid.
+        `human_confirmed` is set by the CLI after the person typed the task id at the
+        terminal. Raises ValueError if approval is missing, not pending, or not authorised.
         """
         ensure_interactive_environment()
-        if not token or not isinstance(token, str):
-            raise ValueError(f"Approval token is required to grant approval for task '{task_id}'")
-
         record = self.get_approval(task_id)
         if not record:
             raise ValueError(f"No approval request found for task '{task_id}'")
@@ -109,18 +162,7 @@ class ApprovalManager:
                 f"Cannot grant approval for task '{task_id}': status is already '{record.get('status')}'"
             )
 
-        stored_hash = record.get("token_hash")
-        stored_token = record.get("token") or ""
-        # Timing-safe token comparison (supports both token_hash and legacy token)
-        if stored_hash:
-            valid = hmac.compare_digest(stored_hash, _hash_token(token))
-        else:
-            valid = hmac.compare_digest(stored_token, token)
-
-        if not valid:
-            raise ValueError(
-                f"Invalid approval token for task '{task_id}': token does not match active authorization request"
-            )
+        _check_authorisation(record, task_id, token, human_confirmed)
 
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         record["status"] = "granted"
@@ -137,15 +179,13 @@ class ApprovalManager:
     def deny_approval(
         self,
         task_id: str,
-        token: str,
+        token: str | None = None,
         reason: str = "",
         approver: str = "human",
+        human_confirmed: bool = False,
     ) -> dict[str, Any]:
-        """Deny approval using one-time token."""
+        """Deny approval. Same terminal and authorisation rules as `grant_approval`."""
         ensure_interactive_environment()
-        if not token or not isinstance(token, str):
-            raise ValueError(f"Approval token is required to deny approval for task '{task_id}'")
-
         record = self.get_approval(task_id)
         if not record:
             raise ValueError(f"No approval request found for task '{task_id}'")
@@ -155,17 +195,7 @@ class ApprovalManager:
                 f"Cannot deny approval for task '{task_id}': status is already '{record.get('status')}'"
             )
 
-        stored_hash = record.get("token_hash")
-        stored_token = record.get("token") or ""
-        if stored_hash:
-            valid = hmac.compare_digest(stored_hash, _hash_token(token))
-        else:
-            valid = hmac.compare_digest(stored_token, token)
-
-        if not valid:
-            raise ValueError(
-                f"Invalid approval token for task '{task_id}': token does not match active authorization request"
-            )
+        _check_authorisation(record, task_id, token, human_confirmed)
 
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         record["status"] = "denied"

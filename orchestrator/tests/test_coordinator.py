@@ -16,6 +16,7 @@ from pathlib import Path
 
 from orchestrator.core.coordinator import OrchestratorCoordinator
 from orchestrator.core.state_machine import TaskState
+from orchestrator.tests.tty_helper import person_at_terminal
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
@@ -24,6 +25,7 @@ VALID_FIXTURE = REPO_ROOT / "kit" / "tests" / "fixtures" / "contracts" / "plan.v
 
 class TestCoordinator(unittest.TestCase):
     def setUp(self) -> None:
+        person_at_terminal(self)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
         self.coord = OrchestratorCoordinator(self.root)

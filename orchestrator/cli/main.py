@@ -125,10 +125,17 @@ def handle_task_cancel(args: argparse.Namespace, coord: OrchestratorCoordinator)
 
 def handle_task_approve(args: argparse.Namespace, coord: OrchestratorCoordinator) -> None:
     try:
+        token = getattr(args, "token", None)
+        confirmed = False
+        if coord.approval_manager.has_pending_approval(args.task_id):
+            from orchestrator.cli.approval_cmd import confirm_by_typing
+
+            confirmed = confirm_by_typing(args.task_id, token)
         res = coord.approve_task(
             args.task_id,
-            token=getattr(args, "token", None),
+            token=token,
             approver=getattr(args, "approver", None) or "human",
+            human_confirmed=confirmed,
         )
         emit_envelope(ok=True, data=res, exit_code=EXIT_OK)
     except Exception as e:
@@ -250,7 +257,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tcan.add_argument("--reason", help="Reason recorded in the audit log")
     p_tapp = task_subs.add_parser("approve", help="Approve verified task")
     p_tapp.add_argument("task_id", help="Task ID")
-    p_tapp.add_argument("--token", help="One-time cryptographic approval token (required if pending approval exists)")
+    p_tapp.add_argument("--token", help="Approval token, or leave out to type the task id at the terminal")
     p_tapp.add_argument("--approver", default="human", help="Approver identity")
 
     # workflow run

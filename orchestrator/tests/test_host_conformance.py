@@ -18,6 +18,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from orchestrator.cli.main import main
 from orchestrator.core.coordinator import OrchestratorCoordinator
@@ -255,14 +256,22 @@ class TestHostConformance(unittest.TestCase):
         res = runner.run_task("task-app-01")
         self.assertTrue(res["verification"]["verified"])
 
-        # Check approval show envelope
-        app_env = _run_cli(self.root, "approval", "show", "task-app-01")
-        self.assertTrue(app_env.get("ok"))
-        token = app_env["data"]["approval"]["token"]
-        self.assertTrue(len(token) > 0)
+        tty = "orchestrator.governance.approval._stdin_is_tty"
 
-        # Grant approval with token via CLI
-        grant_env = _run_cli(self.root, "approval", "grant", "task-app-01", "--token", token, "--approver", "developer")
+        # A host session has no terminal: approval commands are refused
+        with patch(tty, return_value=False):
+            refused = _run_cli(self.root, "approval", "show", "task-app-01")
+        self.assertFalse(refused.get("ok"))
+
+        # A person at a terminal sees the request, with no token in it
+        with patch(tty, return_value=True):
+            app_env = _run_cli(self.root, "approval", "show", "task-app-01")
+        self.assertTrue(app_env.get("ok"))
+        self.assertFalse(app_env["data"]["approval"].get("token"))
+
+        # and confirms by typing the task id
+        with patch(tty, return_value=True), patch("builtins.input", return_value="task-app-01"):
+            grant_env = _run_cli(self.root, "approval", "grant", "task-app-01", "--approver", "developer")
         self.assertTrue(grant_env.get("ok"))
         self.assertEqual(grant_env["data"]["status"], "approved")
 

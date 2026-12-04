@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from jsonschema import Draft7Validator
 
@@ -24,6 +25,7 @@ from orchestrator.adapters.base import ExecutionResult, MaturityLevel
 from orchestrator.core.coordinator import OrchestratorCoordinator
 from orchestrator.core.runner import TaskRunner
 from orchestrator.core.state_machine import TaskState
+from orchestrator.tests.tty_helper import person_at_terminal
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
@@ -89,6 +91,7 @@ class MockAdapter:
 
 class TestRunner(unittest.TestCase):
     def setUp(self) -> None:
+        person_at_terminal(self)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
         self.coord = OrchestratorCoordinator(self.root)
@@ -290,18 +293,21 @@ class TestRunner(unittest.TestCase):
         self.assertTrue(res["approval"]["required"])
         self.assertEqual(res["approval"]["status"], "pending")
 
-        # Approval token was generated in .agentic/approvals/<t_id>.json
+        # The request is stored without the token, so a reader of the file learns nothing
         appr_req = self.coord.approval_manager.get_approval(t_id)
         self.assertIsNotNone(appr_req)
         self.assertEqual(appr_req["status"], "pending")
-        token = appr_req["token"]
+        self.assertFalse(appr_req.get("token"))
 
-        # Grant approval using ApprovalManager
-        appr_res = self.coord.approval_manager.grant_approval(t_id, token, approver="alice")
+        # A person at a terminal confirms the approval
+        with patch("orchestrator.governance.approval._stdin_is_tty", return_value=True):
+            appr_res = self.coord.approval_manager.grant_approval(
+                t_id, approver="alice", human_confirmed=True
+            )
         self.assertEqual(appr_res["status"], "granted")
 
         # Task transitions to APPROVED
-        self.coord.approve_task(t_id, token=token, approver="alice")
+        self.coord.approve_task(t_id, approver="alice")
         task = self.coord.task_manager.get_task(t_id)
         self.assertEqual(task["status"], TaskState.APPROVED.value)
 
