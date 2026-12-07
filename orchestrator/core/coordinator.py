@@ -176,6 +176,7 @@ class OrchestratorCoordinator:
             "created_at": now,
             "updated_at": now,
         }
+        self.storage.write_baseline(run_id, baseline)
         self.storage.write_intent(run_id, intent_record)
         self.storage.save_run(run_id, intent_record)
 
@@ -392,32 +393,58 @@ class OrchestratorCoordinator:
             self.storage.save_workflow(wf)
 
     def detect_and_recover_crashes(self) -> list[dict[str, Any]]:
-        """Identify orphaned intent logs from dead processes and reconcile tasks."""
+        """Identify orphaned intent logs from dead processes and reconcile tasks.
+
+        A task left running, completed or failed by a run that died before writing its
+        result becomes needs_recovery: a crash after the worker phase (for example after
+        the scope check or during verification) can leave unverified changes behind. The
+        changes since the stored baseline are listed as residue in the returned record and
+        in a ``needs_recovery`` audit event, and a reconciliation record is written in place
+        of the missing result so the same run is not reported again.
+        """
         orphaned = self.storage.detect_orphaned_intents()
         reconciled: list[dict[str, Any]] = []
+        flag_states = (TaskState.RUNNING.value, TaskState.COMPLETED.value, TaskState.FAILED.value)
 
         for item in orphaned:
             run_id = item["run_id"]
             intent = item["intent"]
             host = intent.get("host", {})
-            hostname = host.get("hostname", "")
-            pid = host.get("pid", 0)
-            start_time = host.get("process_start_time", "")
-
-            alive = is_process_alive(hostname, pid, start_time)
-            if alive is False:
-                # Process is dead without writing result.json
-                task_id = intent.get("active_task_id") or intent.get("task_id")
-                if task_id:
-                    task = self.task_manager.get_task(task_id)
-                    if task and task.get("status") == TaskState.RUNNING.value:
-                        self.task_manager.update_task_status(
-                            task_id, TaskState.NEEDS_RECOVERY, ActorRole.ORCHESTRATOR
-                        )
-                # Break any lingering lock
-                self.lock_manager.break_stale_lock()
-                reconciled.append(
-                    {"run_id": run_id, "task_id": task_id, "reason": "Process died"}
+            alive = is_process_alive(
+                host.get("hostname", ""), host.get("pid", 0), host.get("process_start_time", "")
+            )
+            if alive is not False:
+                continue
+            # Process is dead without writing result.json
+            task_id = intent.get("active_task_id") or intent.get("task_id")
+            baseline = self.storage.load_baseline(run_id)
+            residue = (
+                self.scope_checker.compute_diff(baseline)["all_modified"] if baseline else None
+            )
+            previous = None
+            task = self.task_manager.get_task(task_id) if task_id else None
+            if task and task.get("status") in flag_states:
+                previous = task["status"]
+                self.task_manager.update_task_status(
+                    task_id, TaskState.NEEDS_RECOVERY, ActorRole.ORCHESTRATOR
                 )
+                self.audit_logger.log_event(
+                    "needs_recovery", task_id=task_id, workflow_id=task.get("workflow_id"),
+                    run_id=run_id,
+                    details={"previous_status": previous, "residue": residue,
+                             "baseline_missing": baseline is None},
+                )
+            # Break any lingering lock
+            self.lock_manager.break_stale_lock()
+            self.storage.write_result(run_id, {
+                "schema_version": "1.0", "run_id": run_id, "task_id": task_id,
+                "status": "reconciled", "reason": "Process died",
+                "previous_status": previous, "residue": residue,
+                "reconciled_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            })
+            reconciled.append(
+                {"run_id": run_id, "task_id": task_id, "reason": "Process died",
+                 "previous_status": previous, "residue": residue}
+            )
 
         return reconciled

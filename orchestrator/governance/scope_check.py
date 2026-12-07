@@ -16,47 +16,7 @@ from orchestrator.governance.protected_paths import (
     is_protected_path,
     normalize_scope_path,
 )
-
-IGNORED_DIRECTORIES: tuple[str, ...] = (
-    ".git",
-    ".agentic",
-    "__pycache__",
-    ".pytest_cache",
-)
-
-
-def is_watched_internal(rel_path: str) -> bool:
-    """Files inside ignored internal folders that a worker could use to change behaviour.
-
-    Git hooks and config, the orchestrator config and the approval records are hashed like
-    ordinary files, so a change to them is seen as a (protected path) violation.
-    """
-    return (
-        rel_path == ".git/config"
-        or rel_path.startswith(".git/hooks/")
-        or rel_path.startswith(".agentic/config")
-        or rel_path.startswith(".agentic/approvals/")
-    )
-
-
-def descend_dirs(rel_dir: str, dirnames: list[str]) -> list[str]:
-    """Directories a workspace walk goes into: skips internal and cache folders, except the
-    watched parts of ``.git`` and ``.agentic``."""
-    keep: list[str] = []
-    for d in dirnames:
-        rel = f"{rel_dir}/{d}" if rel_dir else d
-        if d.startswith(".tmp."):
-            continue
-        if rel in (".git", ".agentic"):
-            keep.append(d)
-        elif rel_dir in (".git", ".agentic"):
-            if rel in (".git/hooks", ".agentic/approvals"):
-                keep.append(d)
-        elif rel.startswith((".git/hooks/", ".agentic/approvals/")):
-            keep.append(d)
-        elif d not in IGNORED_DIRECTORIES:
-            keep.append(d)
-    return keep
+from orchestrator.governance.snapshot_rules import cache_file, descend_dirs, should_ignore
 
 SOURCE_EXTENSIONS: tuple[str, ...] = (
     ".html",
@@ -111,15 +71,8 @@ class ScopeChecker:
         self.root_dir = Path(root_dir).resolve()
 
     def _should_ignore(self, rel_path: str) -> bool:
-        """Check if a path belongs to an internal orchestrator or VCS folder."""
-        parts = rel_path.split("/")
-        if any(ignored in parts for ignored in IGNORED_DIRECTORIES) and not is_watched_internal(rel_path):
-            return True
-        if ".tmp." in rel_path or rel_path.endswith(".pyc"):
-            return True
-        if rel_path in ("docs/CURRENT_OPS.md", "docs/CURRENT_OPS-archive.md"):
-            return True
-        return False
+        """Check if a path is left out of the snapshot (see ``snapshot_rules``)."""
+        return should_ignore(rel_path)
 
     def capture_snapshot(self) -> dict[str, Any]:
         """Scan workspace and compute SHA256 hashes for all non-ignored files."""
@@ -210,6 +163,7 @@ class ScopeChecker:
         """
         all_modified = diff.get("all_modified", [])
         violations: list[str] = []
+        cache_files: list[str] = []
 
         # Normalize allowed paths
         norm_allowed = [normalize_scope_path(p) for p in allowed_paths]
@@ -225,6 +179,10 @@ class ScopeChecker:
 
             # 2. Check if modified file matches any allowed_paths
             matched = any(is_path_matching(mod_path, ap) for ap in norm_allowed)
+            if not matched and cache_file(mod_path):
+                # Regenerable cache outside the scope: not a violation, but the caller removes it.
+                cache_files.append(mod_path)
+                continue
             if not matched:
                 violations.append(
                     f"Out-of-scope path modified: '{mod_path}' not in allowed_paths"
@@ -256,4 +214,5 @@ class ScopeChecker:
             "untracked_files": diff.get("added_files", []),
             "in_scope": in_scope,
             "violations": violations,
+            "cache_files": cache_files,
         }

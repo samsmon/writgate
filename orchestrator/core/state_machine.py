@@ -53,6 +53,9 @@ TASK_TRANSITION_RULES: dict[tuple[TaskState, TaskState], set[ActorRole]] = {
     (TaskState.RUNNING, TaskState.COMPLETED): {ActorRole.WORKER, ActorRole.ORCHESTRATOR},
     (TaskState.RUNNING, TaskState.FAILED): {ActorRole.WORKER, ActorRole.ORCHESTRATOR},
     (TaskState.RUNNING, TaskState.NEEDS_RECOVERY): {ActorRole.ORCHESTRATOR},
+    # Crash recovery: the run died after the worker phase, before its result was written
+    (TaskState.COMPLETED, TaskState.NEEDS_RECOVERY): {ActorRole.ORCHESTRATOR},
+    (TaskState.FAILED, TaskState.NEEDS_RECOVERY): {ActorRole.ORCHESTRATOR},
     (TaskState.RUNNING, TaskState.CANCELLED): {ActorRole.HUMAN, ActorRole.ORCHESTRATOR},
     (TaskState.COMPLETED, TaskState.VERIFIED): {ActorRole.GOVERNANCE, ActorRole.ORCHESTRATOR},
     (TaskState.COMPLETED, TaskState.BLOCKED): {ActorRole.GOVERNANCE, ActorRole.ORCHESTRATOR},

@@ -16,7 +16,8 @@ from orchestrator.core.coordinator import OrchestratorCoordinator
 from orchestrator.governance.lock import LockManager
 from orchestrator.governance.protected_paths import normalize_scope_path
 from orchestrator.governance.quarantine import WorkspaceQuarantine
-from orchestrator.governance.scope_check import ScopeChecker, descend_dirs, is_watched_internal
+from orchestrator.governance.scope_check import ScopeChecker
+from orchestrator.governance.snapshot_rules import descend_dirs, should_ignore
 
 
 class TestNormalizeScopePath(unittest.TestCase):
@@ -101,9 +102,11 @@ class TestScope(_Workspace):
         self.assertTrue(self.verify(["src/"])["in_scope"])
 
     def test_helpers(self) -> None:
-        self.assertTrue(is_watched_internal(".git/hooks/x"))
-        self.assertFalse(is_watched_internal(".git/objects/x"))
-        self.assertEqual(descend_dirs("", [".git", "src", "__pycache__", ".tmp.x"]), [".git", "src"])
+        self.assertFalse(should_ignore(".git/hooks/x"))
+        self.assertTrue(should_ignore(".git/objects/x"))
+        # Cache-like and .tmp. folders are walked since #12; only whole-ignored folders are pruned.
+        self.assertEqual(descend_dirs("", [".git", "src", "__pycache__", ".tmp.x"]),
+                         [".git", "src", "__pycache__", ".tmp.x"])
         self.assertEqual(descend_dirs(".git", ["hooks", "objects", "refs"]), ["hooks"])
         self.assertEqual(descend_dirs(".agentic", ["approvals", "runs"]), ["approvals"])
 

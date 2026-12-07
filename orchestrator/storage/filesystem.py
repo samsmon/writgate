@@ -82,6 +82,15 @@ class FileSystemStorage:
         self.atomic_write_json(path, result_data)
         return path
 
+    def write_baseline(self, run_id: str, snapshot: dict[str, Any]) -> Path:
+        """Keep the run's baseline snapshot so crash recovery can list what changed."""
+        path = self.runs_dir / f"baseline-{run_id}.json"
+        self.atomic_write_json(path, snapshot)
+        return path
+
+    def load_baseline(self, run_id: str) -> dict[str, Any] | None:
+        return self.read_json(self.runs_dir / f"baseline-{run_id}.json")
+
     def load_intent(self, run_id: str) -> dict[str, Any] | None:
         return self.read_json(self.runs_dir / f"intent-{run_id}.json")
 

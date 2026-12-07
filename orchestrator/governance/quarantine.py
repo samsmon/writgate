@@ -21,7 +21,7 @@ from orchestrator.governance.protected_paths import (
     is_protected_path,
     normalize_scope_path,
 )
-from orchestrator.governance.scope_check import IGNORED_DIRECTORIES, descend_dirs, is_watched_internal
+from orchestrator.governance.snapshot_rules import cache_file, descend_dirs, should_ignore
 
 MAX_BACKUP_FILE_BYTES = 5 * 1024 * 1024  # 5 MB per file cap for in-memory backup
 
@@ -34,14 +34,18 @@ class WorkspaceQuarantine:
         self.runs_dir = self.root_dir / ".agentic" / "runs"
 
     def _should_ignore(self, rel_path: str) -> bool:
-        parts = rel_path.split("/")
-        if any(ignored in parts for ignored in IGNORED_DIRECTORIES) and not is_watched_internal(rel_path):
-            return True
-        if ".tmp." in rel_path or rel_path.endswith(".pyc"):
-            return True
-        if rel_path in ("docs/CURRENT_OPS.md", "docs/CURRENT_OPS-archive.md"):
-            return True
-        return False
+        return should_ignore(rel_path)
+
+    def _inside_workspace(self, rel_path: str) -> bool:
+        """True when writing or removing ``rel_path`` stays in the workspace: no folder on the
+        way is a symlink or junction that leads elsewhere (a worker can swap one in)."""
+        target = self.root_dir / rel_path
+        lexical_parent = os.path.normcase(os.path.abspath(target.parent))
+        try:
+            real_parent = os.path.normcase(str(target.parent.resolve()))
+            return real_parent == lexical_parent and not target.is_symlink()
+        except (OSError, ValueError):
+            return False
 
     def capture_backup(self) -> dict[str, bytes]:
         """Capture in-memory byte contents of workspace files prior to worker execution."""
@@ -94,11 +98,14 @@ class WorkspaceQuarantine:
         for mod_path in all_modified:
             is_prot, _ = is_protected_path(mod_path, protected_paths)
             matched = any(is_path_matching(mod_path, ap) for ap in norm_allowed)
-            if not is_prot and matched:
-                continue
+            if not is_prot and (matched or cache_file(mod_path)):
+                continue  # cache files outside the scope go through discard_cache_files
 
             full_target = self.root_dir / mod_path
             quarantined.append(mod_path)
+            if not self._inside_workspace(mod_path):
+                not_restored[mod_path] = "path leads outside the workspace through a link"
+                continue
 
             # 1. Save offending file content to quarantine forensics directory if it exists
             if full_target.is_file():
@@ -147,3 +154,44 @@ class WorkspaceQuarantine:
             manifest_file.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
         return sorted(quarantined)
+
+    def restore_files(
+        self, paths: list[str], backup: dict[str, bytes], *, remove_missing: bool = True,
+    ) -> tuple[list[str], dict[str, str]]:
+        """Write back the backed-up bytes of each path. A path not in the backup is removed
+        when ``remove_missing`` is set, else reported (it may be a file over the backup cap).
+
+        Returns (restored paths, {path: reason} for paths that could not be put back).
+        """
+        restored: list[str] = []
+        failed: dict[str, str] = {}
+        for rel in paths:
+            target = self.root_dir / rel
+            if not self._inside_workspace(rel):
+                failed[rel] = "path leads outside the workspace through a link"
+                continue
+            try:
+                if rel in backup:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(backup[rel])
+                elif remove_missing:
+                    target.unlink(missing_ok=True)
+                else:
+                    failed[rel] = "no baseline backup"
+                    continue
+                restored.append(rel)
+            except OSError as exc:
+                failed[rel] = f"restore failed: {exc}"
+        return sorted(restored), failed
+
+    def discard_cache_files(
+        self, paths: list[str], backup: dict[str, bytes],
+    ) -> tuple[list[str], dict[str, str]]:
+        """Remove new cache files and put back changed ones (``snapshot_rules.cache_file``).
+
+        A cache is rebuilt on demand, so this only costs a recompile, and bytecode or
+        cache data planted outside the allowed paths is never left behind. Returns
+        (handled paths, {path: reason} for files that could not be removed or put back);
+        the caller treats the second as violations.
+        """
+        return self.restore_files([p for p in paths if cache_file(p)], backup)

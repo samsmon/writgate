@@ -13,6 +13,8 @@ import os
 import platform
 from pathlib import Path
 
+from orchestrator.governance.snapshot_rules import is_internal_protected
+
 IS_WINDOWS = platform.system() == "Windows"
 
 # Built-in non-overridable protected paths from Threat Model 2.2
@@ -20,6 +22,7 @@ BUILTIN_PROTECTED_PATHS: tuple[str, ...] = (
     ".git",
     ".agentic/config",
     ".agentic/approvals",
+    ".agentic",
     ".claude",
     ".githooks",
     "RULES.md",
@@ -118,7 +121,8 @@ def is_protected_path(
 ) -> tuple[bool, str]:
     """Check if a relative path matches any built-in or custom protected path.
 
-    Returns (is_protected, matched_protected_path).
+    Returns (is_protected, matched_protected_path). A ``.git`` folder or pointer file at
+    any depth, and anything the snapshot watches in ``.agentic``, is always protected.
     """
     all_protected = list(BUILTIN_PROTECTED_PATHS)
     if extra_protected:
@@ -127,6 +131,9 @@ def is_protected_path(
     for protected in all_protected:
         if is_path_matching(path_rel, protected):
             return True, protected
+    if is_internal_protected(path_rel):
+        parts = path_rel.replace("\\", "/").lower().split("/")
+        return True, (".git" if ".git" in parts else ".agentic")
     return False, ""
 
 

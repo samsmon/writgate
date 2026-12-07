@@ -35,8 +35,8 @@ flowchart LR
 - **Mitigation**:
   - The orchestrator maintains an unalterable list of built-in protected paths:
     ```text
-    .git/
-    .agentic/config*
+    .git/            (and any nested .git folder or .git pointer file)
+    .agentic/        (except the orchestrator's state/, runs/, audit/, locks/)
     .claude/
     .githooks/
     RULES.md
@@ -46,6 +46,7 @@ flowchart LR
     kit/
     ```
   - Plan validation automatically rejects any plan where `allowed_paths` overlaps with protected paths. Neither external planners nor host models can override these protections.
+  - What the snapshot leaves out (`orchestrator/governance/snapshot_rules.py`): inside the top-level `.git`, object storage, refs, logs, the index and files git rewrites during ordinary commands; in `.agentic`, the orchestrator's own state, run, audit and lock folders; the `docs/CURRENT_OPS.md` projection. These are residual gaps: a worker can move a branch, stage content or edit a task record without a scope violation. Cache files (`__pycache__/*.pyc`, `.pytest_cache`) outside the allowed paths are not violations but are removed before verification runs.
 
 ### 2.3 Advisory Locks vs. Security Sandbox
 - **Threat**: An agent ignores advisory locks and writes concurrently, corrupting state or race conditions.
@@ -64,6 +65,7 @@ flowchart LR
   - Commands must match an explicit project allow-list defined in `agentic.yaml` (e.g., `["pytest", "npm test", "go test ./..."]`).
   - Any verification command not on the allow-list requires interactive human authorization before execution.
   - Execution runs with shell expansion disabled where possible or within sanitized sub-processes.
+  - A verification command may not change or delete a file that existed when the worker finished: the file is put back and the task is blocked. New files it writes are scope-checked whether it passed or failed. Effects outside the workspace (network, other folders) are not seen.
 
 ### 2.5 Path Traversal & Windows Path Canonicalization
 - **Threat**: Malicious paths containing relative directory traversal (e.g., `src/../../.ssh`) or Windows case-sensitivity evasion (e.g., `sRc/` vs `src/`) bypass boundary checks.
