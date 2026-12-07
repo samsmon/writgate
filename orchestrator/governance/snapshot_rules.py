@@ -32,14 +32,20 @@ GIT_BULK_DIRS: frozenset[str] = frozenset({
     "objects", "refs", "logs", "lfs", "rr-cache", "lost-found",
     "sequencer", "rebase-merge", "rebase-apply", "fsmonitor--daemon",
 })
-# Files git itself rewrites during commit, merge, fetch, gc and similar commands.
+# Files git itself rewrites during commit, merge, fetch, gc and similar commands, in the
+# exact case git writes them (compared case-folded only where the filesystem folds case).
 GIT_TRANSIENT_FILES: frozenset[str] = frozenset({
-    "index", "commit_editmsg", "orig_head", "fetch_head", "merge_head", "merge_msg",
-    "merge_mode", "merge_rr", "cherry_pick_head", "revert_head", "auto_merge",
-    "bisect_log", "packed-refs", "gc.log", "gc.pid", "fsmonitor--daemon.ipc",
+    "index", "COMMIT_EDITMSG", "ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD", "MERGE_MSG",
+    "MERGE_MODE", "MERGE_RR", "CHERRY_PICK_HEAD", "REVERT_HEAD", "AUTO_MERGE",
+    "BISECT_LOG", "packed-refs", "gc.log", "gc.pid", "fsmonitor--daemon.ipc",
 })
 PROJECTION_FILES: frozenset[str] = frozenset({"docs/CURRENT_OPS.md", "docs/CURRENT_OPS-archive.md"})
-PYTEST_CACHE_FILES: frozenset[str] = frozenset({"readme.md", ".gitignore", "cachedir.tag"})
+PYTEST_CACHE_FILES: frozenset[str] = frozenset({"README.md", ".gitignore", "CACHEDIR.TAG"})
+
+
+def _names(names: frozenset[str]) -> frozenset[str]:
+    """A name set in the form ``_parts`` produces: folded where the filesystem folds case."""
+    return frozenset(n.lower() for n in names) if CASE_INSENSITIVE else names
 
 
 def _parts(rel_path: str, fold: bool | None = None) -> list[str]:
@@ -60,7 +66,7 @@ def _git_internal_ignored(sub: list[str]) -> bool:
         if part in GIT_BULK_DIRS:
             return True
     name = sub[-1]
-    return name in GIT_TRANSIENT_FILES or name.endswith(".lock") or name.startswith("sharedindex.")
+    return name in _names(GIT_TRANSIENT_FILES) or name.endswith(".lock") or name.startswith("sharedindex.")
 
 
 def should_ignore(rel_path: str) -> bool:
@@ -112,5 +118,5 @@ def cache_file(rel_path: str) -> bool:
         return True
     if ".pytest_cache" in parts:
         sub = parts[parts.index(".pytest_cache") + 1:]
-        return (len(sub) == 1 and sub[0] in PYTEST_CACHE_FILES) or (len(sub) >= 2 and sub[0] == "v")
+        return (len(sub) == 1 and sub[0] in _names(PYTEST_CACHE_FILES)) or (len(sub) >= 2 and sub[0] == "v")
     return False

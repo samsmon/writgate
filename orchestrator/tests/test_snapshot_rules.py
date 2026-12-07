@@ -217,6 +217,20 @@ class TestAuditFollowUps(_Workspace):
         with patch.object(snapshot_rules, "CASE_INSENSITIVE", True):
             self.assertTrue(snapshot_rules.should_ignore(".agentic/State/x"))
 
+    def test_real_git_and_pytest_names_match_on_case_sensitive_filesystems(self) -> None:
+        # Linux CI: git and pytest write these names in this exact case.
+        with patch.object(snapshot_rules, "CASE_INSENSITIVE", False):
+            for rel in (".git/COMMIT_EDITMSG", ".git/ORIG_HEAD", ".git/FETCH_HEAD", ".git/index",
+                        ".git/packed-refs", ".git/index.lock"):
+                self.assertTrue(snapshot_rules.should_ignore(rel), rel)
+            self.assertFalse(snapshot_rules.should_ignore(".git/commit_editmsg"))
+            self.assertTrue(snapshot_rules.cache_file(".pytest_cache/CACHEDIR.TAG"))
+            self.assertTrue(snapshot_rules.cache_file(".pytest_cache/README.md"))
+            self.assertFalse(snapshot_rules.cache_file(".pytest_cache/cachedir.tag"))
+        with patch.object(snapshot_rules, "CASE_INSENSITIVE", True):
+            self.assertTrue(snapshot_rules.should_ignore(".git/commit_editmsg"))
+            self.assertTrue(snapshot_rules.cache_file(".pytest_cache/cachedir.tag"))
+
     def test_cache_file_that_cannot_be_removed_is_reported(self) -> None:
         # A worker can make the file undeletable (read-only attribute on Windows, an open handle).
         self.write("docs/__pycache__/m.cpython-314.pyc", "evil")
