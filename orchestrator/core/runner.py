@@ -26,6 +26,7 @@ from orchestrator.core.verification_phase import block_on_cache_failures, run_ve
 from orchestrator.core.workflow_engine import WorkflowEngine
 from orchestrator.governance.budget import BudgetExceededError
 from orchestrator.governance.metrics import extract_provider_usage
+from orchestrator.governance.state_guard import StateGuard, block_on_state_changes
 
 VERIFICATION_TIMEOUT_CAP_SECONDS = 60.0  # per verification command, and never above the task timeout
 
@@ -40,6 +41,7 @@ class TaskRunner:
     ) -> None:
         self.coord = coordinator
         self.runner = process_runner or ProcessRunner()
+        self.state_guard = StateGuard(self.coord.root_dir)
 
     def run_task(
         self,
@@ -52,6 +54,7 @@ class TaskRunner:
         task = self.coord.task_manager.get_task(task_id)
         if not task:
             raise ValueError(f"Task '{task_id}' not found")
+        self.coord.ensure_task_matches_plan(task)
 
         # 1. Dependency and readiness verification
         if task.get("status") != TaskState.READY.value:
@@ -97,6 +100,8 @@ class TaskRunner:
 
         timeout = timeout_seconds or task.get("timeout_seconds") or 300
 
+        # The orchestrator writes no state while the worker runs; changes in that window are put back.
+        state_before = self.state_guard.capture(run_id)
         try:
             # 3. Invoke worker adapter
             exec_res = adapter.execute(
@@ -110,6 +115,13 @@ class TaskRunner:
                 exit_code=1,
                 status="failed",
                 stderr=str(exc),
+            )
+
+        state_changed, state_failed = self.state_guard.restore_changes(state_before, run_id)
+        if state_changed:
+            self.coord.audit_logger.log_event(
+                "orchestrator_state_restored", task_id=task_id, workflow_id=task["workflow_id"],
+                run_id=run_id, details={"actor": "worker", "paths": state_changed, "not_restored": state_failed},
             )
 
         # Write stdout and stderr logs under .agentic/runs/<run_id>/
@@ -153,6 +165,7 @@ class TaskRunner:
             allowed_paths=task.get("allowed_paths", []),
             protected_paths=task.get("protected_paths", []),
         )
+        block_on_state_changes(scope_res, state_changed, state_failed, "Worker")
         # Cache files outside the scope are not violations; remove them before anything runs them.
         _, cache_failed = self.coord.quarantine.discard_cache_files(scope_res.get("cache_files", []), backup)
         block_on_cache_failures(scope_res, cache_failed)

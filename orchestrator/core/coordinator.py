@@ -269,6 +269,27 @@ class OrchestratorCoordinator:
         self._refresh_workflow_status(task["workflow_id"])
         return scope_res
 
+    def ensure_task_matches_plan(self, task: dict[str, Any]) -> None:
+        """Refuse a task whose stored record no longer matches the stored (protected) plan.
+
+        Task records live in ``.agentic/state``, which the scope check cannot compare
+        because the orchestrator writes it during a run. A record changed outside the
+        orchestrator, for example a widened ``allowed_paths`` or an added
+        ``approval_required: false``, is refused here and audited.
+        """
+        fields = self.task_manager.record_mismatches(
+            task, self.storage.load_plan(task.get("workflow_id", ""))
+        )
+        if fields:
+            self.audit_logger.log_event(
+                "task_record_mismatch", task_id=task.get("task_id"),
+                workflow_id=task.get("workflow_id"), details={"fields": fields},
+            )
+            raise ValueError(
+                f"Task '{task.get('task_id')}' record differs from the stored plan in: "
+                f"{', '.join(fields)}. Resubmit the plan or restore the record."
+            )
+
     def approve_task(
         self,
         task_id: str,
@@ -280,6 +301,8 @@ class OrchestratorCoordinator:
         task = self.task_manager.get_task(task_id)
         if not task:
             raise ValueError(f"Task '{task_id}' not found")
+
+        self.ensure_task_matches_plan(task)
 
         # A task that needs approval needs a person at a terminal, whether or not its
         # record still exists: with the record deleted there is no token to check, so this

@@ -172,11 +172,18 @@ class TestBudgetGuard(unittest.TestCase):
             self.runner.run_task("task-002")
         self.assertEqual(ctx.exception.decision["reason"], "estimate_only_spend")
 
+    def edit_task(self, task_id: str, **fields) -> None:
+        """Change a task the legitimate way: stored plan and task record together."""
+        plan = self.coord.storage.load_plan(self.wf)
+        next(t for t in plan["tasks"] if t["task_id"] == task_id).update(fields)
+        self.coord.storage.save_plan(self.wf, plan)
+        task = self.coord.task_manager.get_task(task_id)
+        task.update(fields)
+        self.coord.storage.save_task(task)
+
     def test_task_cap_is_reserved_at_admission(self) -> None:
         self.set_budget(max_workflow_tokens=500)
-        task = self.coord.task_manager.get_task("task-001")
-        task["max_task_tokens"] = 600
-        self.coord.storage.save_task(task)
+        self.edit_task("task-001", max_task_tokens=600)
         with self.assertRaises(BudgetExceededError) as ctx:
             self.runner.run_task("task-001")
         self.assertEqual(ctx.exception.decision["estimate_tokens"], 600)
@@ -238,9 +245,7 @@ class TestBudgetGuard(unittest.TestCase):
 
     def test_partial_workflow_blocked_by_budget_is_not_success(self) -> None:
         for tid in ("task-002", "task-003"):  # make tasks independent so one call runs several
-            task = self.coord.task_manager.get_task(tid)
-            task["depends_on"] = []
-            self.coord.storage.save_task(task)
+            self.edit_task(tid, depends_on=[])
         self.set_budget(max_run_tokens=500)
         self.adapter.raw_output = usage(150, 150)  # 300 per task
         res = self.runner.run_workflow(self.wf)

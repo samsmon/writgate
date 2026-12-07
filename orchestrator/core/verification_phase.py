@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from orchestrator.governance.snapshot_rules import cache_file
+from orchestrator.governance.state_guard import block_on_state_changes
 
 if TYPE_CHECKING:
     from orchestrator.core.runner import TaskRunner
@@ -42,7 +43,14 @@ def run_verification_phase(
 
     worker_snapshot = coord.scope_checker.capture_snapshot()
     worker_backup = coord.quarantine.capture_backup()
+    state_before = runner.state_guard.capture(run_id)
     command_results, commands_passed = _run_commands(runner, task, ver_commands)
+    state_changed, state_failed = runner.state_guard.restore_changes(state_before, run_id)
+    if state_changed:
+        coord.audit_logger.log_event(
+            "orchestrator_state_restored", task_id=task_id, workflow_id=wf_id, run_id=run_id,
+            details={"actor": "verification", "paths": state_changed, "not_restored": state_failed},
+        )
     out["command_results"] = command_results
 
     # Existing files changed or deleted by the commands: put back the worker's version.
@@ -91,6 +99,7 @@ def run_verification_phase(
             },
         )
         diff_post = coord.scope_checker.compute_diff(baseline)
+    block_on_state_changes(scope_post, state_changed, state_failed, "Verification command")
     if mutation_violations:
         scope_post["in_scope"] = False
         scope_post["violations"] = mutation_violations + list(scope_post.get("violations", []))

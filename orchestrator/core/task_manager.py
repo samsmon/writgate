@@ -23,13 +23,12 @@ class TaskManager:
     def __init__(self, storage: FileSystemStorage) -> None:
         self.storage = storage
 
-    def create_task_from_plan(
-        self,
-        task_spec: dict[str, Any],
-        workflow_id: str,
-        initial_status: TaskState = TaskState.PENDING,
+    @staticmethod
+    def build_task_record(
+        task_spec: dict[str, Any], workflow_id: str, status: str,
     ) -> dict[str, Any]:
-        """Create and store a task definition conforming to task.schema.json."""
+        """The task record a plan entry produces; the stored record must stay equal to it
+        apart from ``status`` (see ``record_mismatches``)."""
         task_data = {
             "schema_version": "1.0",
             "task_id": task_spec["task_id"],
@@ -37,7 +36,7 @@ class TaskManager:
             "title": task_spec["title"],
             "role": task_spec["role"],
             "runtime": task_spec["runtime"],
-            "status": initial_status.value,
+            "status": status,
             "acceptance_criteria": task_spec["acceptance_criteria"],
             "description": task_spec.get("description", ""),
             "depends_on": task_spec.get("depends_on", []),
@@ -49,8 +48,43 @@ class TaskManager:
         }
         if "max_task_tokens" in task_spec:
             task_data["max_task_tokens"] = task_spec["max_task_tokens"]
+        return task_data
+
+    def create_task_from_plan(
+        self,
+        task_spec: dict[str, Any],
+        workflow_id: str,
+        initial_status: TaskState = TaskState.PENDING,
+    ) -> dict[str, Any]:
+        """Create and store a task definition conforming to task.schema.json."""
+        task_data = self.build_task_record(task_spec, workflow_id, initial_status.value)
         self.storage.save_task(task_data)
         return task_data
+
+    @classmethod
+    def record_mismatches(cls, record: dict[str, Any], plan_doc: dict[str, Any] | None) -> list[str]:
+        """Fields in which a stored task record differs from what its plan entry produces.
+
+        Everything but ``status`` is compared, so a widened scope, a changed verification
+        command or an added key such as ``approval_required`` shows up. The plan file is a
+        protected path, so a worker cannot change both.
+        """
+        if not plan_doc:
+            return ["<no stored plan>"]
+        spec = next(
+            (t for t in plan_doc.get("tasks", []) if t.get("task_id") == record.get("task_id")), None
+        )
+        if spec is None:
+            return ["<task not in stored plan>"]
+        try:
+            expected = cls.build_task_record(spec, plan_doc.get("workflow_id", ""), record.get("status", ""))
+        except KeyError:
+            return ["<plan entry incomplete>"]
+        missing = object()
+        return sorted(
+            k for k in set(expected) | set(record)
+            if k != "status" and expected.get(k, missing) != record.get(k, missing)
+        )
 
     def get_task(self, task_id: str) -> dict[str, Any] | None:
         """Retrieve task by ID from storage."""

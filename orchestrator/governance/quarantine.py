@@ -26,6 +26,18 @@ from orchestrator.governance.snapshot_rules import cache_file, descend_dirs, sho
 MAX_BACKUP_FILE_BYTES = 5 * 1024 * 1024  # 5 MB per file cap for in-memory backup
 
 
+def stays_inside(root_dir: Path, rel_path: str) -> bool:
+    """True when writing or removing ``rel_path`` stays under ``root_dir``: no folder on the
+    way is a symlink or junction that leads elsewhere (a worker can swap one in)."""
+    target = root_dir / rel_path
+    lexical_parent = os.path.normcase(os.path.abspath(target.parent))
+    try:
+        real_parent = os.path.normcase(str(target.parent.resolve()))
+        return real_parent == lexical_parent and not target.is_symlink()
+    except (OSError, ValueError):
+        return False
+
+
 class WorkspaceQuarantine:
     """Manages pre-run file backups, forensic quarantine, and automatic out-of-scope rollback."""
 
@@ -37,15 +49,7 @@ class WorkspaceQuarantine:
         return should_ignore(rel_path)
 
     def _inside_workspace(self, rel_path: str) -> bool:
-        """True when writing or removing ``rel_path`` stays in the workspace: no folder on the
-        way is a symlink or junction that leads elsewhere (a worker can swap one in)."""
-        target = self.root_dir / rel_path
-        lexical_parent = os.path.normcase(os.path.abspath(target.parent))
-        try:
-            real_parent = os.path.normcase(str(target.parent.resolve()))
-            return real_parent == lexical_parent and not target.is_symlink()
-        except (OSError, ValueError):
-            return False
+        return stays_inside(self.root_dir, rel_path)
 
     def capture_backup(self) -> dict[str, bytes]:
         """Capture in-memory byte contents of workspace files prior to worker execution."""
