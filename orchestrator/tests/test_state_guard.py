@@ -124,9 +124,11 @@ class TestStateGuard(_TwoTasks):
         self.assertFalse(res["verification"]["verified"])
 
     def test_verification_command_editing_a_record_is_blocked_and_undone(self) -> None:
-        rec = str(self.state / f"{T2}.json")
-        code = (f"import json; p=r'{rec}'; d=json.load(open(p)); d['allowed_paths']=['docs/']; "
-                f"json.dump(d, open(p, 'w'))")
+        # The kit policy refuses a command that names .agentic and writes; this one builds the
+        # path at run time, which the text check cannot see, so the state guard must catch it.
+        rel = str(self.state.relative_to(self.root) / f"{T2}.json").replace(".agentic", "' + '.age' + 'ntic' + r'")
+        code = (f"import json,os; p=os.path.join(r'{self.root}', r'{rel}'); d=json.load(open(p)); "
+                f"d['allowed_paths']=['docs/']; json.dump(d, open(p, 'w'))")
         res = self.run_t1(commands=[f'"{sys.executable}" -c "{code}"'])
         self.assertEqual(self.record(T1)["status"], TaskState.BLOCKED.value)
         self.assertEqual(self.record(T2)["allowed_paths"], ["src/"])

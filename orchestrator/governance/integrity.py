@@ -201,12 +201,31 @@ def attested_workflow_tasks(task_manager: Any, audit_logger: Any, workflow_id: s
 
 def attested_tasks(tasks: Iterable[dict[str, Any]], events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Copies of `tasks` where an `approved` or `verified` status without its signed audit
-    event is replaced by `unattested`, so it unlocks nothing."""
-    seen = {(e.get("event"), e.get("task_id")) for e in events}
+    event is replaced by `unattested`, so it unlocks nothing.
+
+    Only events since the task last started count, and only since its workflow was last
+    submitted: a resubmission or a new run starts the task over, so an approval given to
+    an earlier run does not carry over to a status written back later.
+    """
+    current: dict[str, set[str]] = {}  # task_id -> attesting events since its last start
+    workflow_of: dict[str, str | None] = {}
+    for e in events:
+        name, tid, wf = e.get("event"), e.get("task_id"), e.get("workflow_id")
+        if tid is None:
+            if name == "submitted":
+                for t_id, t_wf in workflow_of.items():
+                    if t_wf == wf:
+                        current[t_id] = set()
+            continue
+        workflow_of[tid] = wf
+        if name == "started":
+            current[tid] = set()
+        elif name in ATTESTING_EVENT.values():
+            current.setdefault(tid, set()).add(name)
     out = []
     for t in tasks:
         need = ATTESTING_EVENT.get(t.get("status", ""))
-        if need and (need, t.get("task_id")) not in seen:
+        if need and need not in current.get(t.get("task_id"), set()):
             t = {**t, "status": "unattested"}
         out.append(t)
     return out

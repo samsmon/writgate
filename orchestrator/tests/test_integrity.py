@@ -106,6 +106,25 @@ class TestAttestedStatus(_Workflow):
         with self.assertRaises(ValueError):
             self.runner.run_task(T2)
 
+    def test_approval_from_before_a_resubmission_does_not_count(self) -> None:
+        self.runner.run_task(T1)
+        self.coord.approve_task(T1, approver="tester", human_confirmed=True)
+        self.coord.submit_plan(self.plan)  # tasks start over as pending
+        self.edit_record(T1, status=TaskState.APPROVED.value)
+        with self.assertRaises(ValueError):
+            self.runner.run_task(T2)
+
+    def test_approval_from_an_earlier_run_does_not_count(self) -> None:
+        self.runner.run_task(T1)
+        self.coord.approve_task(T1, approver="tester", human_confirmed=True)
+        # a later run of the same task starts (signed by the orchestrator), then a host
+        # writes the old status back while the new run has not been approved
+        self.coord.audit_logger.log_event("started", task_id=T1, workflow_id=self.plan["workflow_id"])
+        self.edit_record(T2, status=TaskState.PENDING.value)
+        self.edit_record(T1, status=TaskState.APPROVED.value)
+        with self.assertRaises(ValueError):
+            self.runner.run_task(T2)
+
     def test_real_approval_unlocks(self) -> None:
         self.runner.run_task(T1)
         res = self.coord.approve_task(T1, approver="tester", human_confirmed=True)
