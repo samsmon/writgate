@@ -61,15 +61,21 @@ class WorkflowEngine:
         return sorted_order
 
     @staticmethod
-    def get_ready_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Identify pending tasks whose dependencies are fully approved or verified."""
+    def get_ready_tasks(
+        tasks: list[dict[str, Any]], approval_required: bool = True
+    ) -> list[dict[str, Any]]:
+        """Identify pending tasks whose dependencies are finished.
+
+        A dependency is finished when it is approved, or when it is verified and its
+        workflow does not require approval. A verified task that still awaits approval
+        does not unlock the tasks that depend on it (state-machine.md, pending -> ready).
+        """
         task_by_id = {t["task_id"]: t for t in tasks}
         eligible: list[dict[str, Any]] = []
 
-        finished_states = {
-            TaskState.APPROVED.value,
-            TaskState.VERIFIED.value,
-        }
+        finished_states = {TaskState.APPROVED.value}
+        if not approval_required:
+            finished_states.add(TaskState.VERIFIED.value)
 
         for task in tasks:
             if task.get("status") != TaskState.PENDING.value:

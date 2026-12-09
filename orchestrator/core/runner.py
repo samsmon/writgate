@@ -59,7 +59,13 @@ class TaskRunner:
         # 1. Dependency and readiness verification
         if task.get("status") != TaskState.READY.value:
             tasks = self.coord.task_manager.list_tasks(workflow_id=task["workflow_id"])
-            ready_task_ids = [t["task_id"] for t in WorkflowEngine.get_ready_tasks(tasks)]
+            ready_task_ids = [
+                t["task_id"]
+                for t in WorkflowEngine.get_ready_tasks(
+                    tasks,
+                    approval_required=self.coord.workflow_requires_approval(task["workflow_id"]),
+                )
+            ]
             if task_id in ready_task_ids:
                 self.coord.task_manager.update_task_status(
                     task_id, TaskState.READY, ActorRole.ORCHESTRATOR

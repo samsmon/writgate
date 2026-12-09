@@ -114,10 +114,18 @@ class OrchestratorCoordinator:
             "tasks_count": len(created_tasks),
         }
 
+    def workflow_requires_approval(self, workflow_id: str) -> bool:
+        """Plan-level approval flag; a missing plan or flag means approval is required,
+        the same default the runner uses when it requests approval."""
+        plan_doc = self.storage.load_plan(workflow_id) or {}
+        return bool(plan_doc.get("approval_required", True))
+
     def _advance_ready_tasks(self, workflow_id: str) -> list[str]:
         """Find pending tasks whose dependencies are met and transition them to READY."""
         tasks = self.task_manager.list_tasks(workflow_id=workflow_id)
-        ready_tasks = WorkflowEngine.get_ready_tasks(tasks)
+        ready_tasks = WorkflowEngine.get_ready_tasks(
+            tasks, approval_required=self.workflow_requires_approval(workflow_id)
+        )
         advanced: list[str] = []
 
         for rt in ready_tasks:
