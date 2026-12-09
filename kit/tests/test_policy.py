@@ -87,6 +87,24 @@ policy.ASK_DESTRUCTIVE = False
 expect("destructive switch off", dec(command="git reset --hard"), "allow")
 policy.ASK_DESTRUCTIVE = True
 
+# Orchestrator state and the seal key: agents must not write .agentic or read the key.
+expect("write tool into .agentic", dec(write_path=".agentic/plans/wf.json"), "deny")
+expect("write tool into nested .agentic", dec(write_path=r"C:\repo\.agentic\state\tasks\t.json"), "deny")
+expect("write tool elsewhere", dec(write_path="src/app.py"), "allow")
+expect("name that only contains agentic", dec(write_path="docs/agentic-notes.md"), "allow")
+expect("redirect into .agentic", dec(command="echo {} > .agentic/plans/wf.json"), "deny")
+expect("python write into .agentic", dec(command="python -c \"open('.agentic/state/tasks/t.json','w').write('x')\""), "deny")
+expect("Set-Content into .agentic", dec(command="Set-Content .agentic\\audit\\events.jsonl x"), "deny")
+expect("sed -i on .agentic", dec(command="sed -i s/a/b/ .agentic/plans/wf.json"), "deny")
+expect("move into .agentic", dec(command="mv plan.json .agentic/plans/wf.json"), "deny")
+expect("read .agentic", dec(command="cat .agentic/state/tasks/t.json"), "allow")
+expect("orchestrator CLI", dec(command="python -m orchestrator.cli.main task run t1"), "allow")
+expect("read seal key", dec(read_path=r"C:\Users\u\AppData\Roaming\writgate\seal.key", read_size=32), "deny")
+expect("shell names seal key", dec(command="type %APPDATA%\\writgate\\seal.key"), "deny")
+policy.PROTECT_ORCHESTRATOR_STATE = False
+expect("state switch off", dec(write_path=".agentic/plans/wf.json"), "allow")
+policy.PROTECT_ORCHESTRATOR_STATE = True
+
 
 def cli(stdin):
     r = subprocess.run([sys.executable, "-I", POLICY], input=stdin, capture_output=True, text=True)

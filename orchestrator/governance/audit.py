@@ -16,6 +16,8 @@ from typing import Any
 
 from jsonschema import Draft7Validator
 
+from orchestrator.governance import integrity
+
 
 class AuditLogger:
     """Manages append-only event logging and contract-validated run summaries."""
@@ -66,6 +68,10 @@ class AuditLogger:
             "run_id": run_id,
             "details": details or {},
         }
+        # Round-trip first so the MAC covers exactly what a reader will parse, then chain
+        # it to the last line (integrity.py: an edited or forged line breaks the chain).
+        entry = json.loads(json.dumps(entry, ensure_ascii=False, default=str))
+        entry = integrity.chain_entry(entry, integrity.last_mac(self.events_file))
 
         line = json.dumps(entry, ensure_ascii=False) + "\n"
         with open(self.events_file, "a", encoding="utf-8") as f:

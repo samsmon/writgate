@@ -45,6 +45,12 @@ def main():
         decision, message = policy.evaluate(read_path=path, read_size=size, read_limited=bool(inp.get("limit")))
     elif tool in ("Bash", "PowerShell"):
         decision, message = policy.evaluate(command=inp.get("command", ""))
+    elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        path = inp.get("file_path") or inp.get("notebook_path") or ""
+        try:
+            decision, message = policy.evaluate(write_path=path)
+        except TypeError:  # an older installed policy.py without write checks
+            sys.exit(0)
     else:
         sys.exit(0)
     if decision == "deny":

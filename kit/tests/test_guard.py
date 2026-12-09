@@ -45,6 +45,11 @@ expect("PowerShell Remove-Item", run("PowerShell", command='Remove-Item x -Recur
 expect("git status", bash('git status -sb'), "allow")
 expect("plain push", bash('git push'), "allow")
 expect("config that is not identity", bash('git config core.hooksPath .githooks'), "allow")
+expect("Write into .agentic", run("Write", file_path=".agentic/plans/wf.json", content="{}"), "deny")
+expect("Edit into .agentic", run("Edit", file_path=".agentic/state/tasks/t.json", old_string="a", new_string="b"), "deny")
+expect("MultiEdit into .agentic", run("MultiEdit", file_path=".agentic/audit/events.jsonl", edits=[]), "deny")
+expect("Write elsewhere", run("Write", file_path="src/app.py", content="x"), "allow")
+expect("shell write into .agentic", bash('echo x >> .agentic/audit/events.jsonl'), "deny")
 
 with tempfile.TemporaryDirectory() as d:
     big = os.path.join(d, "big.md")

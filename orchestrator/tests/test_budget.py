@@ -21,6 +21,7 @@ from unittest import mock
 from orchestrator.adapters.base import ExecutionResult
 from orchestrator.core.coordinator import OrchestratorCoordinator
 from orchestrator.core.runner import TaskRunner
+from orchestrator.governance import integrity
 from orchestrator.governance.budget import BudgetExceededError, validate_budget_config
 from orchestrator.tests.test_runner import MockAdapter, VALID_PLAN_FIXTURE
 from orchestrator.tests.tty_helper import person_at_terminal
@@ -173,10 +174,11 @@ class TestBudgetGuard(unittest.TestCase):
         self.assertEqual(ctx.exception.decision["reason"], "estimate_only_spend")
 
     def edit_task(self, task_id: str, **fields) -> None:
-        """Change a task the legitimate way: stored plan and task record together."""
+        """Change a task the legitimate way: stored plan (resealed) and task record together."""
         plan = self.coord.storage.load_plan(self.wf)
         next(t for t in plan["tasks"] if t["task_id"] == task_id).update(fields)
         self.coord.storage.save_plan(self.wf, plan)
+        integrity.seal_plan(self.coord.storage.plans_dir, self.wf, plan)
         task = self.coord.task_manager.get_task(task_id)
         task.update(fields)
         self.coord.storage.save_task(task)

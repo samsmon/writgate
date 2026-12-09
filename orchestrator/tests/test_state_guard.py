@@ -22,6 +22,7 @@ from unittest.mock import patch
 from orchestrator.core.coordinator import OrchestratorCoordinator
 from orchestrator.core.runner import TaskRunner
 from orchestrator.core.state_machine import TaskState
+from orchestrator.governance import integrity
 from orchestrator.tests.test_runner import VALID_PLAN_FIXTURE, MockAdapter
 from orchestrator.tests.tty_helper import person_at_terminal
 
@@ -76,6 +77,7 @@ class _TwoTasks(unittest.TestCase):
         plan = json.loads(plan_file.read_text(encoding="utf-8"))
         next(t for t in plan["tasks"] if t["task_id"] == task_id).update(fields)
         plan_file.write_text(json.dumps(plan), encoding="utf-8")
+        integrity.seal_plan(plan_file.parent, "wf-arch-bootstrap", plan)
         self.edit_record(task_id, **fields)
 
     def violations(self, res: dict) -> list[str]:

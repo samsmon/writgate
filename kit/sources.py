@@ -159,8 +159,29 @@ def _cmds(item):
     return out
 
 
+_OUR_SCRIPTS = ("guard.py", "session_start.py", "route_prompt.py", "agentic-ops-guard")
+
+
+def _our_scripts(item):
+    return {s for s in _OUR_SCRIPTS for c in _cmds(item) if s in c}
+
+
 def _ours(item):
-    return any(("guard.py" in c or "session_start.py" in c or "route_prompt.py" in c or "agentic-ops-guard" in c) for c in _cmds(item))
+    return bool(_our_scripts(item))
+
+
+_KIT_HOOK_PATH = re.compile(r"(?:^|[\\/\"'\s])hooks[\\/](guard|session_start|route_prompt)\.py\b")
+
+
+def _kit_hook_scripts(item):
+    return {m.group(1) for c in _cmds(item) for m in _KIT_HOOK_PATH.finditer(c)}
+
+
+def _same_hook(old, new):
+    """Same kit hook: same matcher, or the same kit hook script under a `hooks/` folder (a
+    matcher widened in a later version, e.g. guard.py now also on Write|Edit, replaces the
+    old entry instead of adding one). A user's own script named guard.py elsewhere is not it."""
+    return old.get("matcher") == new.get("matcher") or bool(_kit_hook_scripts(old) & _kit_hook_scripts(new))
 
 
 def merge_json(dst, src):
@@ -180,7 +201,7 @@ def merge_json(dst, src):
             if item in out:
                 continue
             if isinstance(item, dict) and _ours(item):
-                idx = [i for i, d in enumerate(out) if isinstance(d, dict) and _ours(d) and d.get("matcher") == item.get("matcher")]
+                idx = [i for i, d in enumerate(out) if isinstance(d, dict) and _ours(d) and _same_hook(d, item)]
                 if idx:
                     out[idx[0]] = item
                     for i in reversed(idx[1:]):

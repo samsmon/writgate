@@ -56,25 +56,33 @@ class TaskRunner:
             raise ValueError(f"Task '{task_id}' not found")
         self.coord.ensure_task_matches_plan(task)
 
-        # 1. Dependency and readiness verification
-        if task.get("status") != TaskState.READY.value:
-            tasks = self.coord.task_manager.list_tasks(workflow_id=task["workflow_id"])
-            ready_task_ids = [
-                t["task_id"]
-                for t in WorkflowEngine.get_ready_tasks(
-                    tasks,
-                    approval_required=self.coord.workflow_requires_approval(task["workflow_id"]),
-                )
-            ]
-            if task_id in ready_task_ids:
-                self.coord.task_manager.update_task_status(
-                    task_id, TaskState.READY, ActorRole.ORCHESTRATOR
-                )
-                task["status"] = TaskState.READY.value
-            else:
-                raise ValueError(
-                    f"Task '{task_id}' is not in READY state (current: '{task.get('status')}')"
-                )
+        # 1. Dependency and readiness verification. Dependencies are checked against the
+        # attested statuses even when the record already says READY: a status written
+        # outside the orchestrator must not let a task skip its dependencies.
+        status = task.get("status")
+        if status not in (TaskState.PENDING.value, TaskState.READY.value):
+            raise ValueError(f"Task '{task_id}' is not in READY state (current: '{status}')")
+        tasks = [
+            {**t, "status": TaskState.PENDING.value} if t["task_id"] == task_id else t
+            for t in self.coord.attested_tasks(task["workflow_id"])
+        ]
+        ready_task_ids = [
+            t["task_id"]
+            for t in WorkflowEngine.get_ready_tasks(
+                tasks,
+                approval_required=self.coord.workflow_requires_approval(task["workflow_id"]),
+            )
+        ]
+        if task_id not in ready_task_ids:
+            raise ValueError(
+                f"Task '{task_id}' is not in READY state: its dependencies are not finished "
+                f"(current: '{status}')"
+            )
+        if status != TaskState.READY.value:
+            self.coord.task_manager.update_task_status(
+                task_id, TaskState.READY, ActorRole.ORCHESTRATOR
+            )
+            task["status"] = TaskState.READY.value
 
         runtime = task.get("runtime", "antigravity")
         role = task.get("role", "developer")
@@ -221,6 +229,10 @@ class TaskRunner:
                     task_id, TaskState.VERIFIED, ActorRole.GOVERNANCE
                 )
                 final_status = TaskState.VERIFIED.value
+                # Signed attestation of the status (governance/integrity.py)
+                self.coord.audit_logger.log_event(
+                    "task_verified", task_id=task_id, workflow_id=task["workflow_id"], run_id=run_id
+                )
             else:
                 self.coord.task_manager.update_task_status(
                     task_id, TaskState.BLOCKED, ActorRole.GOVERNANCE
@@ -239,9 +251,8 @@ class TaskRunner:
         )
 
         # 8. Human approval handling
-        plan_doc = self.coord.storage.load_plan(task["workflow_id"]) or {}
         needs_approval = task.get(
-            "approval_required", plan_doc.get("approval_required", True)
+            "approval_required", self.coord.workflow_requires_approval(task["workflow_id"])
         )
         if final_status == TaskState.VERIFIED.value and needs_approval:
             self.coord.approval_manager.request_approval(

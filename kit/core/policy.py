@@ -27,6 +27,7 @@ BLOCK_NO_VERIFY = True
 BLOCK_HOOK_BYPASS = True      # agents must not use the user-only escape hatches of the commit-msg hook
 BLOCK_SLEEP_LOOP = True
 ASK_DESTRUCTIVE = True
+PROTECT_ORCHESTRATOR_STATE = True  # no agent writes to .agentic, no agent reads of the seal key
 
 ALLOW, ASK, DENY = "allow", "ask", "deny"
 
@@ -71,7 +72,45 @@ DESTRUCTIVE = re.compile(
 )
 
 
+# Orchestrator state: the plan, task records, approvals and the audit log live under .agentic
+# and are checked with a key kept in the user's config folder (writgate/seal.key). Heuristic
+# for shell commands: a command that names .agentic and also writes, moves or deletes.
+SEAL_KEY = re.compile(r"seal\.key\b", re.I)
+AGENTIC_SEGMENT = re.compile(r"(?:^|[\\/\s\"'=(:])\.agentic(?=[\\/\s\"')]|$)")
+AGENTIC_WRITE = re.compile(
+    r">{1,2}\s*[\"']?[^\s\"'|;&]*\.agentic"
+    r"|\b(?:Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item|Rename-Item"
+    r"|Clear-Content|rm|mv|cp|tee|truncate|dd|touch|del|erase|ren|move|copy|ln|unlink)\b"
+    r"|\bsed\s+(?:-\w*\s+)*-i|\bopen\([^)]*,\s*[\"'][wax]|\bwrite_(?:text|bytes)\b|\bjson\.dump\b"
+    r"|\.(?:unlink|rename|replace|rmdir)\(|\bshutil\.",
+    re.I,
+)
+STATE_MSG = ("BLOCKED: .agentic holds the orchestrator's plan, task records, approvals and audit log; agents must "
+             f"not write it, and must not read the seal key ({RULES_DOC}). Change a plan by resubmitting it with the "
+             "orchestrator CLI; approvals are given by a person at a terminal.")
+
+
+def check_write(path):
+    if not PROTECT_ORCHESTRATOR_STATE or not path:
+        return ALLOW, ""
+    p = str(path)
+    if AGENTIC_SEGMENT.search(p) or SEAL_KEY.search(p):
+        return DENY, STATE_MSG
+    return ALLOW, ""
+
+
+def check_state_command(cmd):
+    if not PROTECT_ORCHESTRATOR_STATE:
+        return ALLOW, ""
+    if SEAL_KEY.search(cmd) or (AGENTIC_SEGMENT.search(cmd) and AGENTIC_WRITE.search(cmd)):
+        return DENY, STATE_MSG
+    return ALLOW, ""
+
+
 def check_command(cmd):
+    d, m = check_state_command(cmd)
+    if d != ALLOW:
+        return d, m
     if BLOCK_HOOK_BYPASS and BYPASS.search(cmd):
         return DENY, ("BLOCKED: hook override variables (ALLOW_AGENT_TRAILER, SKIP_COMMIT_FORMAT, ALLOW_SECRET_PATTERN, "
                       "SECRET_SCAN_SKIP, ALLOW_BIG_FILES, ALLOW_LARGE_SOURCE) are escape hatches for the user's own terminal; "
@@ -94,6 +133,8 @@ def check_command(cmd):
 
 
 def check_read(path, size, limited):
+    if PROTECT_ORCHESTRATOR_STATE and path and SEAL_KEY.search(str(path)):
+        return DENY, STATE_MSG
     if limited or not path or size is None:
         return ALLOW, ""
     if size > BIG_BYTES and str(path).lower().endswith(BIG_EXT):
@@ -102,10 +143,14 @@ def check_read(path, size, limited):
     return ALLOW, ""
 
 
-def evaluate(command=None, read_path=None, read_size=None, read_limited=False):
+def evaluate(command=None, read_path=None, read_size=None, read_limited=False, write_path=None):
     """Return (decision, message). decision is 'allow', 'ask' or 'deny'; message explains ask/deny."""
     if command:
         d, m = check_command(str(command))
+        if d != ALLOW:
+            return d, m
+    if write_path:
+        d, m = check_write(write_path)
         if d != ALLOW:
             return d, m
     if read_path:
@@ -116,7 +161,8 @@ def evaluate(command=None, read_path=None, read_size=None, read_limited=False):
 def _main():
     try:
         data = json.load(sys.stdin)
-        d, m = evaluate(data.get("command"), data.get("read_path"), data.get("read_size"), bool(data.get("read_limited")))
+        d, m = evaluate(data.get("command"), data.get("read_path"), data.get("read_size"),
+                        bool(data.get("read_limited")), data.get("write_path"))
     except Exception:  # never break a session over odd input
         d, m = ALLOW, ""
     sys.stdout.write(json.dumps({"decision": d, "message": m}))

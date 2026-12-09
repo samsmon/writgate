@@ -86,15 +86,15 @@ def handle_approval_grant(args: argparse.Namespace, coord: OrchestratorCoordinat
             args.task_id, TaskState.APPROVED, ActorRole.HUMAN
         )
         wf_id = task["workflow_id"]
-        advanced = coord._advance_ready_tasks(wf_id)
-        coord._refresh_workflow_status(wf_id)
-
+        # Logged before dependents are resolved: the signed event attests the status.
         coord.audit_logger.log_event(
             "approval_granted",
             task_id=args.task_id,
             workflow_id=wf_id,
             details={"approver": approver},
         )
+        advanced = coord._advance_ready_tasks(wf_id)
+        coord._refresh_workflow_status(wf_id)
         coord.projector.project(coord.task_manager.list_tasks())
 
         data = {

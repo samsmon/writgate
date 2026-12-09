@@ -23,6 +23,7 @@ from orchestrator.core.state_machine import (
 )
 from orchestrator.core.task_manager import TaskManager
 from orchestrator.core.workflow_engine import WorkflowEngine
+from orchestrator.governance import integrity
 from orchestrator.governance.approval import ApprovalManager, ensure_interactive_environment
 from orchestrator.governance.audit import AuditLogger
 from orchestrator.governance.budget import BudgetGuard
@@ -70,8 +71,9 @@ class OrchestratorCoordinator:
         plan = val_res.plan_data or {}
         wf_id = plan["workflow_id"]
 
-        # 1. Save plan definition
+        # 1. Save plan definition and its seal (integrity.py)
         self.storage.save_plan(wf_id, plan)
+        integrity.seal_plan(self.storage.plans_dir, wf_id, plan)
 
         # 2. Initialize workflow record
         initial_wf_state = (
@@ -114,15 +116,22 @@ class OrchestratorCoordinator:
             "tasks_count": len(created_tasks),
         }
 
+    def load_trusted_plan(self, workflow_id: str) -> dict[str, Any]:
+        """Stored plan that matches its seal; raises IntegrityError (audited) otherwise."""
+        return integrity.load_trusted_plan(self.storage, self.audit_logger, workflow_id)
+
     def workflow_requires_approval(self, workflow_id: str) -> bool:
-        """Plan-level approval flag; a missing plan or flag means approval is required,
-        the same default the runner uses when it requests approval."""
-        plan_doc = self.storage.load_plan(workflow_id) or {}
-        return bool(plan_doc.get("approval_required", True))
+        """Plan-level approval flag of the sealed plan; a missing flag means approval is
+        required, the same default the runner uses when it requests approval."""
+        return bool(self.load_trusted_plan(workflow_id).get("approval_required", True))
+
+    def attested_tasks(self, workflow_id: str) -> list[dict[str, Any]]:
+        """Task records whose approved/verified status is backed by the signed audit log."""
+        return integrity.attested_workflow_tasks(self.task_manager, self.audit_logger, workflow_id)
 
     def _advance_ready_tasks(self, workflow_id: str) -> list[str]:
         """Find pending tasks whose dependencies are met and transition them to READY."""
-        tasks = self.task_manager.list_tasks(workflow_id=workflow_id)
+        tasks = self.attested_tasks(workflow_id)
         ready_tasks = WorkflowEngine.get_ready_tasks(
             tasks, approval_required=self.workflow_requires_approval(workflow_id)
         )
@@ -286,7 +295,7 @@ class OrchestratorCoordinator:
         ``approval_required: false``, is refused here and audited.
         """
         fields = self.task_manager.record_mismatches(
-            task, self.storage.load_plan(task.get("workflow_id", ""))
+            task, self.load_trusted_plan(task.get("workflow_id", ""))
         )
         if fields:
             self.audit_logger.log_event(
@@ -315,8 +324,7 @@ class OrchestratorCoordinator:
         # A task that needs approval needs a person at a terminal, whether or not its
         # record still exists: with the record deleted there is no token to check, so this
         # is the gate that holds. Same rule as the runner uses when it requests approval.
-        plan_doc = self.storage.load_plan(task["workflow_id"]) or {}
-        if task.get("approval_required", plan_doc.get("approval_required", True)):
+        if task.get("approval_required", self.workflow_requires_approval(task["workflow_id"])):
             ensure_interactive_environment()
 
         if self.approval_manager.has_pending_approval(task_id):
@@ -332,15 +340,15 @@ class OrchestratorCoordinator:
             task_id, TaskState.APPROVED, ActorRole.HUMAN
         )
         wf_id = task["workflow_id"]
-        advanced = self._advance_ready_tasks(wf_id)
-        self._refresh_workflow_status(wf_id)
-
+        # Logged before dependents are resolved: the signed event is what attests the status.
         self.audit_logger.log_event(
             "approval_granted",
             task_id=task_id,
             workflow_id=wf_id,
             details={"approver": approver},
         )
+        advanced = self._advance_ready_tasks(wf_id)
+        self._refresh_workflow_status(wf_id)
         self.projector.project(self.task_manager.list_tasks())
 
         return {"task_id": task_id, "status": "approved", "unlocked_tasks": advanced}

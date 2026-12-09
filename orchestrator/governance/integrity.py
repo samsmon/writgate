@@ -1,0 +1,212 @@
+"""Keyed integrity checks for files a host session could edit between runs.
+
+The scope check and the state guard confine workers while they run. A host session (the
+agent a person talks to) runs as the same user, outside those windows, and can write
+`.agentic` directly. Three checks make such edits visible, keyed with a secret kept
+outside the workspace:
+
+- Plan seal: `submit_plan` stores an HMAC of the plan next to it (`<workflow>.seal`).
+  A plan read for running, approving or resolving dependencies must match its seal.
+- Audit chain: every audit line carries `prev` (the MAC of the line before) and `mac`
+  (an HMAC over `prev` and the line). Editing, removing, reordering or forging a line
+  breaks the chain. Lines written before the chain existed form an unsigned prefix that
+  is ignored as evidence.
+- Attested status: a task counts as `approved` or `verified` for its dependents only
+  when the signed chain holds the matching `approval_granted` or `task_verified` event.
+
+The key file is created once in the user's configuration folder. This is not a hard
+boundary: a process that can read the key can recompute every MAC. The kit's guard hook
+refuses agent reads of the key file and agent writes to `.agentic`; that is the boundary
+for host sessions, and it can be bypassed by indirection (see threat-model.md).
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sys
+from pathlib import Path
+from typing import Any, Iterable
+
+# Tests set this to a temporary file; None means default_key_path().
+KEY_FILE: Path | None = None
+KEY_BYTES = 32
+SEAL_SUFFIX = ".seal"
+
+# Status -> audit event that must back it before the status unlocks dependents.
+ATTESTING_EVENT = {"approved": "approval_granted", "verified": "task_verified"}
+
+
+class IntegrityError(ValueError):
+    """A sealed or chained file does not match its MAC, or the key is missing."""
+
+
+def default_key_path() -> Path:
+    """`%APPDATA%\\writgate\\seal.key` on Windows, else `$XDG_CONFIG_HOME` or `~/.config`."""
+    if sys.platform == "win32" and os.environ.get("APPDATA"):
+        base = Path(os.environ["APPDATA"])
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "writgate" / "seal.key"
+
+
+def key_path() -> Path:
+    return KEY_FILE if KEY_FILE is not None else default_key_path()
+
+
+def load_key(create: bool = True) -> bytes:
+    """Read the key, creating it (owner read/write only) on first use when `create`."""
+    path = key_path()
+    if path.is_file():
+        data = path.read_bytes()
+        if len(data) != KEY_BYTES:
+            raise IntegrityError(f"Seal key {path} has {len(data)} bytes, expected {KEY_BYTES}")
+        return data
+    if not create:
+        raise IntegrityError(f"Seal key {path} is missing; sealed files cannot be checked")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = secrets.token_bytes(KEY_BYTES)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    except FileExistsError:  # created by a concurrent process
+        return load_key(create=False)
+    with os.fdopen(fd, "wb") as f:
+        f.write(key)
+    return key
+
+
+def canonical(obj: Any) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _mac(key: bytes, label: str, payload: bytes) -> str:
+    return hmac.new(key, label.encode("utf-8") + b"\x00" + payload, hashlib.sha256).hexdigest()
+
+
+# ---- plan seal -------------------------------------------------------------------------
+
+def seal_path(plans_dir: Path, workflow_id: str) -> Path:
+    return Path(plans_dir) / f"{workflow_id}{SEAL_SUFFIX}"
+
+
+def seal_plan(plans_dir: Path, workflow_id: str, plan: dict[str, Any]) -> None:
+    mac = _mac(load_key(), f"plan:{workflow_id}", canonical(plan))
+    seal_path(plans_dir, workflow_id).write_text(json.dumps({"v": 1, "mac": mac}), encoding="utf-8")
+
+
+def verify_plan(plans_dir: Path, workflow_id: str, plan: dict[str, Any] | None) -> None:
+    """Raise IntegrityError unless `plan` matches the stored seal for `workflow_id`."""
+    if plan is None:
+        raise IntegrityError(f"No stored plan for workflow '{workflow_id}'")
+    sp = seal_path(plans_dir, workflow_id)
+    try:
+        stored = json.loads(sp.read_text(encoding="utf-8")).get("mac", "")
+    except (OSError, ValueError, AttributeError):
+        raise IntegrityError(
+            f"Plan of workflow '{workflow_id}' has no valid seal; resubmit the plan"
+        ) from None
+    want = _mac(load_key(create=False), f"plan:{workflow_id}", canonical(plan))
+    if not isinstance(stored, str) or not hmac.compare_digest(stored, want):
+        raise IntegrityError(
+            f"Plan of workflow '{workflow_id}' was changed after submission; resubmit the plan"
+        )
+
+
+# ---- audit chain -----------------------------------------------------------------------
+
+def chain_entry(entry: dict[str, Any], prev: str) -> dict[str, Any]:
+    """Return `entry` with `prev` and `mac` added."""
+    body = {k: v for k, v in entry.items() if k not in ("prev", "mac")}
+    body["prev"] = prev
+    body["mac"] = _mac(load_key(), "audit", canonical(body))
+    return body
+
+
+def last_mac(events_file: Path) -> str:
+    """MAC of the last line, or "" for an empty or unsigned log."""
+    path = Path(events_file)
+    if not path.is_file():
+        return ""
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        end = f.tell()
+        size = min(end, 65536)
+        f.seek(end - size)
+        tail = f.read().splitlines()
+    for raw in reversed(tail):
+        if raw.strip():
+            try:
+                return str(json.loads(raw).get("mac") or "")
+            except ValueError:
+                return ""
+    return ""
+
+
+def verified_events(events_file: Path) -> list[dict[str, Any]]:
+    """Signed audit entries in order. Raise IntegrityError if the chain is broken.
+
+    Lines before the first signed line (written by an older orchestrator) are skipped.
+    After it, every line must be signed and link to the one before.
+    """
+    path = Path(events_file)
+    if not path.is_file():
+        return []
+    out: list[dict[str, Any]] = []
+    prev: str | None = None
+    key: bytes | None = None
+    with open(path, "r", encoding="utf-8") as f:
+        for n, line in enumerate(f, start=1):
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                raise IntegrityError(f"Audit log line {n} is not JSON") from None
+            mac = entry.get("mac") if isinstance(entry, dict) else None
+            if mac is None and prev is None:
+                continue  # unsigned legacy prefix
+            if key is None:
+                key = load_key(create=False)
+            body = {k: v for k, v in entry.items() if k != "mac"}
+            expected_prev = "" if prev is None else prev
+            if body.get("prev") != expected_prev or not isinstance(mac, str) or not hmac.compare_digest(
+                mac, _mac(key, "audit", canonical(body))
+            ):
+                raise IntegrityError(f"Audit log chain is broken at line {n}")
+            prev = mac
+            out.append(entry)
+    return out
+
+
+# ---- attested status -------------------------------------------------------------------
+
+def load_trusted_plan(storage: Any, audit_logger: Any, workflow_id: str) -> dict[str, Any]:
+    """Stored plan checked against its seal; a failure is audited and raised."""
+    plan = storage.load_plan(workflow_id)
+    try:
+        verify_plan(storage.plans_dir, workflow_id, plan)
+    except IntegrityError as exc:
+        audit_logger.log_event("plan_seal_mismatch", workflow_id=workflow_id, details={"reason": str(exc)})
+        raise
+    return plan  # type: ignore[return-value]
+
+
+def attested_workflow_tasks(task_manager: Any, audit_logger: Any, workflow_id: str) -> list[dict[str, Any]]:
+    """Task records of a workflow with unbacked `approved`/`verified` statuses neutralised."""
+    tasks = task_manager.list_tasks(workflow_id=workflow_id)
+    return attested_tasks(tasks, verified_events(audit_logger.events_file))
+
+
+def attested_tasks(tasks: Iterable[dict[str, Any]], events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copies of `tasks` where an `approved` or `verified` status without its signed audit
+    event is replaced by `unattested`, so it unlocks nothing."""
+    seen = {(e.get("event"), e.get("task_id")) for e in events}
+    out = []
+    for t in tasks:
+        need = ATTESTING_EVENT.get(t.get("status", ""))
+        if need and (need, t.get("task_id")) not in seen:
+            t = {**t, "status": "unattested"}
+        out.append(t)
+    return out
