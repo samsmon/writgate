@@ -221,6 +221,16 @@ def handle_doctor(args: argparse.Namespace, coord: OrchestratorCoordinator) -> N
         "details": f"{len(orphaned)} orphaned runs detected" if orphaned else "Clean (no orphaned runs)",
     })
 
+    # 6. Audit log chain and run-summary anchors
+    chain = coord.audit_logger.chain_status()
+    checks.append({
+        "name": "audit_chain",
+        "ok": chain["ok"],
+        "details": chain.get("error") or (
+            f"{chain['signed_entries']} signed entries, {chain['anchors_checked']} anchors verified"
+        ),
+    })
+
     all_ok = all(c["ok"] for c in checks)
     emit_envelope(ok=all_ok, data={"checks": checks}, exit_code=EXIT_OK if all_ok else EXIT_ERROR)
 

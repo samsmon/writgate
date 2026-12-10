@@ -126,6 +126,29 @@
     },
     "completed_at": {
       "type": "string"
+    },
+    "audit_anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "mac",
+        "seal"
+      ],
+      "description": "Signed audit entries when the summary was written, the last MAC, and an HMAC over both (orchestrator/governance/integrity.py)",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mac": {
+          "type": "string"
+        },
+        "seal": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     }
   }
 }

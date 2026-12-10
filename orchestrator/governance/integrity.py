@@ -11,6 +11,9 @@ outside the workspace:
   (an HMAC over `prev` and the line). Editing, removing, reordering or forging a line
   breaks the chain. Lines written before the chain existed form an unsigned prefix that
   is ignored as evidence.
+- Audit anchor: each run summary stores the number of signed audit entries and the
+  last MAC, with a MAC of its own. Cutting entries off the end of the log (or deleting
+  it) leaves fewer entries than an anchor records, which the chain alone cannot show.
 - Attested status: a task counts as `approved` or `verified` for its dependents only
   when the signed chain holds the matching `approval_granted` or `task_verified` event.
 
@@ -40,7 +43,14 @@ ATTESTING_EVENT = {"approved": "approval_granted", "verified": "task_verified"}
 
 
 class IntegrityError(ValueError):
-    """A sealed or chained file does not match its MAC, or the key is missing."""
+    """A sealed or chained file does not match its MAC, or the key is missing.
+
+    `line` is the 1-based audit log line where the chain first breaks, when known.
+    """
+
+    def __init__(self, message: str, line: int | None = None) -> None:
+        super().__init__(message)
+        self.line = line
 
 
 def default_key_path() -> Path:
@@ -144,40 +154,109 @@ def last_mac(events_file: Path) -> str:
     return ""
 
 
-def verified_events(events_file: Path) -> list[dict[str, Any]]:
+def verified_events(events_file: Path, anchors: Iterable[dict[str, Any]] = ()) -> list[dict[str, Any]]:
     """Signed audit entries in order. Raise IntegrityError if the chain is broken.
 
     Lines before the first signed line (written by an older orchestrator) are skipped.
-    After it, every line must be signed and link to the one before.
+    After it, every line must be signed and link to the one before. Each anchor (see
+    `make_anchor`, `run_anchors`) must carry a valid MAC, and its entry must still be in
+    the log with the recorded MAC.
     """
     path = Path(events_file)
-    if not path.is_file():
-        return []
     out: list[dict[str, Any]] = []
     prev: str | None = None
     key: bytes | None = None
-    with open(path, "r", encoding="utf-8") as f:
-        for n, line in enumerate(f, start=1):
-            if not line.strip():
-                continue
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                raise IntegrityError(f"Audit log line {n} is not JSON") from None
-            mac = entry.get("mac") if isinstance(entry, dict) else None
-            if mac is None and prev is None:
-                continue  # unsigned legacy prefix
-            if key is None:
-                key = load_key(create=False)
-            body = {k: v for k, v in entry.items() if k != "mac"}
-            expected_prev = "" if prev is None else prev
-            if body.get("prev") != expected_prev or not isinstance(mac, str) or not hmac.compare_digest(
-                mac, _mac(key, "audit", canonical(body))
-            ):
-                raise IntegrityError(f"Audit log chain is broken at line {n}")
-            prev = mac
-            out.append(entry)
+    n = 0
+    if path.is_file():
+        with open(path, "r", encoding="utf-8") as f:
+            for n, line in enumerate(f, start=1):
+                if not line.strip():
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    raise IntegrityError(f"Audit log line {n} is not JSON", line=n) from None
+                mac = entry.get("mac") if isinstance(entry, dict) else None
+                if mac is None and prev is None:
+                    continue  # unsigned legacy prefix
+                if key is None:
+                    key = load_key(create=False)
+                body = {k: v for k, v in entry.items() if k != "mac"}
+                expected_prev = "" if prev is None else prev
+                if body.get("prev") != expected_prev or not isinstance(mac, str) or not hmac.compare_digest(
+                    mac, _mac(key, "audit", canonical(body))
+                ):
+                    raise IntegrityError(f"Audit log chain is broken at line {n}", line=n)
+                prev = mac
+                out.append(entry)
+    for anchor in anchors:
+        _check_anchor(anchor, out, n + 1)
     return out
+
+
+def _anchor_body(run_id: str, count: int, mac: str) -> bytes:
+    return canonical({"run_id": run_id, "count": count, "mac": mac})
+
+
+def make_anchor(events_file: Path, run_id: str) -> dict[str, Any]:
+    """Anchor for a run summary: signed entries so far, the last MAC, and a MAC over both."""
+    count, mac = 0, ""
+    path = Path(events_file)
+    if path.is_file():
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and isinstance(entry.get("mac"), str):
+                    count, mac = count + 1, entry["mac"]
+    seal = _mac(load_key(), "anchor", _anchor_body(run_id, count, mac))
+    return {"count": count, "mac": mac, "seal": seal}
+
+
+def run_anchors(runs_dir: Path | None) -> list[dict[str, Any]]:
+    """Anchors of the run summaries in `runs_dir` (`run-*.json`), each with its `run_id`.
+    Summaries written before anchors existed have none and are skipped."""
+    if runs_dir is None or not Path(runs_dir).is_dir():
+        return []
+    out = []
+    for p in sorted(Path(runs_dir).glob("run-*.json")):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and "audit_anchor" in data:
+            out.append({"run_id": data.get("run_id") or p.stem, "anchor": data["audit_anchor"]})
+    return out
+
+
+def _check_anchor(item: dict[str, Any], signed: list[dict[str, Any]], next_line: int) -> None:
+    run_id, anchor = item.get("run_id"), item.get("anchor")
+    try:
+        count, mac, seal = int(anchor["count"]), str(anchor["mac"]), str(anchor["seal"])
+    except (KeyError, TypeError, ValueError):
+        raise IntegrityError(f"Audit anchor of run '{run_id}' is malformed") from None
+    want = _mac(load_key(create=False), "anchor", _anchor_body(str(run_id), count, mac))
+    if not hmac.compare_digest(seal, want):
+        raise IntegrityError(f"Audit anchor of run '{run_id}' does not match its MAC (edited or forged)")
+    if count > len(signed):
+        raise IntegrityError(
+            f"Audit log was truncated: run '{run_id}' recorded {count} signed entries, "
+            f"the log has {len(signed)}", line=next_line,
+        )
+    if count and signed[count - 1].get("mac") != mac:
+        raise IntegrityError(f"Audit log entry {count} differs from the anchor of run '{run_id}'")
+
+
+def chain_status(events_file: Path, runs_dir: Path | None = None) -> dict[str, Any]:
+    """Verify the chain and anchors without raising: `ok`, and `error`/`line` on failure."""
+    anchors = run_anchors(runs_dir)
+    try:
+        events = verified_events(events_file, anchors=anchors)
+    except IntegrityError as exc:
+        return {"ok": False, "error": str(exc), "line": exc.line, "anchors_checked": len(anchors)}
+    return {"ok": True, "signed_entries": len(events), "anchors_checked": len(anchors)}
 
 
 # ---- attested status -------------------------------------------------------------------
@@ -196,7 +275,8 @@ def load_trusted_plan(storage: Any, audit_logger: Any, workflow_id: str) -> dict
 def attested_workflow_tasks(task_manager: Any, audit_logger: Any, workflow_id: str) -> list[dict[str, Any]]:
     """Task records of a workflow with unbacked `approved`/`verified` statuses neutralised."""
     tasks = task_manager.list_tasks(workflow_id=workflow_id)
-    return attested_tasks(tasks, verified_events(audit_logger.events_file))
+    anchors = run_anchors(getattr(audit_logger, "runs_dir", None))
+    return attested_tasks(tasks, verified_events(audit_logger.events_file, anchors=anchors))
 
 
 def attested_tasks(tasks: Iterable[dict[str, Any]], events: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -114,6 +114,10 @@ class AuditLogger:
             return events[-limit:]
         return events
 
+    def chain_status(self) -> dict[str, Any]:
+        """Chain and run-summary anchors checked (`integrity.chain_status`)."""
+        return integrity.chain_status(self.events_file, self.runs_dir)
+
     def record_run_summary(
         self,
         run_record: dict[str, Any],
@@ -123,6 +127,9 @@ class AuditLogger:
         run_id = run_record.get("run_id")
         if not run_id:
             raise ValueError("Run record missing required 'run_id'")
+
+        # Anchor the chain so entries cut off the end of the log are detected later.
+        run_record = {**run_record, "audit_anchor": integrity.make_anchor(self.events_file, str(run_id))}
 
         if validate:
             validator = self._get_run_validator()
