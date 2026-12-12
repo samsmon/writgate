@@ -72,18 +72,27 @@ The repository holds itself to four principles. Each one maps to rules you can c
 
 ## How it works
 
-There are three layers. Each one is optional on top of the previous one.
+There are four layers. Each one is optional on top of the previous one.
 
 ```mermaid
 flowchart TD
     A["Rules block in AGENTS.md<br/>(text the agent reads)"] --> B["Live task log<br/>docs/CURRENT_OPS.md"]
-    A --> C["Kit: hooks, git hooks, scripts<br/>(machine checks)"]
+    A --> C["Kit: guard hooks, git hooks, scripts<br/>(machine checks on tool calls and commits)"]
     C --> D["Hidden mode<br/>(agentic files in an overlay repo)"]
+    C --> E["Orchestrator: agentic CLI<br/>(runs each task in a governed loop)"]
 ```
 
 1. **Rules block.** `RULES.md` contains the rules. The agent merges them into the project's `AGENTS.md` between `BEGIN/END writgate` markers, so they can be updated later without touching the rest of the file.
 2. **Task log.** `docs/CURRENT_OPS.md` has one row per task. Agents see each other's work and respect locks. Old rows rotate into an archive file so the log stays short.
 3. **Kit.** The optional [`kit/`](kit/README.md) adds a guard hook per tool, git hooks that check commit messages and secrets, session scripts, and an installer. Without it the rules still work, but they are only text.
+4. **Orchestrator.** The optional `agentic` CLI (`orchestrator/`) runs coding agents headless, one task at a time, and checks what each one did instead of trusting its report:
+   - `plan submit` validates a plan (tasks, runtime, allowed and protected paths, verification commands, dependencies) and seals it with an HMAC, so the stored plan cannot be edited quietly.
+   - `task run` takes a lock, hashes the workspace, writes an intent record, starts the agent through its adapter, then compares the workspace with the baseline. A change outside the allowed paths, or to a protected path, git hooks and git config included, is quarantined and rolled back, and the task is blocked.
+   - Verification commands run with a timeout that stops the whole process tree. Passing makes the task `verified`.
+   - A person approves at a real terminal (`task approve`); a worker cannot approve its own task. Dependent tasks start only after approval.
+   - Every step is written to an HMAC-chained audit log; `audit show` and `doctor` report a broken chain. An optional budget caps tokens and USD, `task cancel` stops a running task, and a crashed run leaves its task `needs_recovery` with the residue listed.
+
+   The full path of one task, with file locations: [`docs/architecture/task-lifecycle.md`](docs/architecture/task-lifecycle.md). These changes are on `main` after v2.8.0 and not in a tagged release yet; see [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Quick start
 
@@ -311,7 +320,10 @@ Limits: a public remote shows the overlay branch (use a private repository for t
 | No secrets or large/binary files in commits | `pre-commit` and `precommit-check` | Any agent that commits |
 | Sync, stale-lock and unclosed-row checks, oversize rules-file warning | `start-brief`, `wrap-check`, `precommit-check` | Any agent that runs them; running them is still a written rule |
 | Scope and verify check after a worker reports `DONE` (changed files against the allowed list, protected files, the verify command) | `worker-check` | Any agent that runs it; running it is still a written rule |
-| Plan before changing, approval gates, trust boundary, harness suggestions, the chief and worker rule itself | Nothing | Text only: depends on the agent following it |
+| Changes stay inside the task's allowed paths; protected paths, git hooks and git config untouched | Orchestrator scope check, quarantine and rollback | Tasks run through `agentic task run` |
+| A person approves; a worker cannot approve its own task; dependents wait for approval | Orchestrator approval (terminal required, hashed token, signed events) and plan seal | Tasks run through the orchestrator |
+| The audit trail is not edited or cut | HMAC-chained audit log, checked by `audit show` and `doctor` | Orchestrator runs; the key is on the same machine (see known limits) |
+| Plan before changing, trust boundary, harness suggestions, the chief and worker rule itself, approval outside the orchestrator | Nothing | Text only: depends on the agent following it |
 
 Hook enforcement can be bypassed by an agent that edits the hook files, and git hooks can be skipped by whoever commits. Treat the kit as a safety net, not a sandbox.
 
@@ -328,7 +340,7 @@ Unreleased: on `main` after v2.8.0, not in a tagged release yet. The orchestrato
 - This is not a hard mid-run cap: provider usage is known only after a run ends, so one task can overshoot by what it spends in a single run. That is recorded as an audit event and blocks the next task. The per-task timeout is the only mid-run stop.
 - A blocked task stays `READY`. Only a human can raise a limit (`agentic budget approve`). A budget config that is unreadable or invalid stops execution instead of disabling the cap.
 - Telemetry reports cost per accepted change, using human approvals.
-- Status: tested with a mock adapter only. No runtime's live usage output has been checked against it. USD limits need the runtime to report cost; there is no price table.
+- Status: tested with a mock adapter and in fault injection (an invalid, unreadable or directory-shaped config stops execution; workflow and run limits block the next task; a task-level overrun is recorded, not prevented). No runtime's live usage output has been checked against it. USD limits need the runtime to report cost; there is no price table.
 
 Design and limits: [`docs/architecture/budget-guard.md`](docs/architecture/budget-guard.md).
 
@@ -380,7 +392,14 @@ Used for real, with the rules text (`AGENTS.md`), by Gemini/Antigravity and Clau
 - In `claude -p`, a workspace that is not trusted ignores the `permissions.allow` entries from `.claude/settings.json` (Claude Code prints that it did so). Whether the guard hooks run in that case was not verified.
 - 2026-10-23, one bootstrap test per model on a throwaway repository, Windows: Gemini 3.8 Flash High (in Antigravity) installed the v2.2 kit and produced a correct hidden-mode result, but its overlay held bytecode files, duplicate copies and the adapters of tools it was not asked for, `git push --force` ran without a prompt after an `ask` answer, and the hook command path did not resolve. GPT-OSS 120B planned a bootstrap without the `AGENTS.md` rules block, described hidden mode backwards and invented kit files. These findings are what v2.3 changes: a deterministic installer, `ask` answered as `deny` for Antigravity, a cwd-independent hook command, bytecode kept out of the overlay, and shell tests that also run from the installed layout. One model per tool is not a benchmark.
 
+- 2026-11 to 2026-12, research on the orchestrator (a separate research repository; the frozen commits are tagged `exp-pilot-f0` and `exp-main-f1`). Black-box tests (26 cases) and fault injection (14,722 trials on `1d23474`) drove the orchestrator with a scripted adapter, no model. They found the gaps fixed since v2.8.0: changes under `.git` and to cache-like names were not seen, leading dots were stripped from allowed paths, crash residue went unflagged, a worker or host session could approve or unlock a task by editing records, and audit log edits went unreported. On `1d23474` those cases are detected or refused, and 25 of 26 black-box cases pass (the 26th reads a token format retired on purpose). No experiment with a real model has been run through the orchestrator yet.
+
 Limits to know about:
+
+- The guard's command check matches text. In fault injection it blocked all 120 destructive commands in their usual form but only 25 of 120 flag variants and 15 of 125 indirect forms, and it blocked 95 of 125 harmless commands that merely mention a dangerous string. Run end to end through the orchestrator, the missed commands had no lasting effect, because the scope check or another check stopped the result, not the guard.
+- The orchestrator's HMAC key sits in the user's configuration folder on the same machine. It stops an agent working through its tools (the guard refuses reads of the key), not another process of the same user.
+- A task-level budget overrun is recorded, not prevented: usage is known only after a run ends.
+- Every orchestrator adapter is `fixture-tested`; the orchestrator and its tests have run on Windows only.
 
 - There is no long-term data yet on stale locks or conflict rates.
 - Without the kit nothing enforces the rules. They work because current agents follow written instructions, and a different agent may follow them less well. With the kit, only the parts listed above are enforced, and only where the hook runs.
@@ -393,9 +412,9 @@ Limits to know about:
 |---|---|
 | [`RULES.md`](RULES.md) | Part A bootstrap, Part B rules block with git-policy and handoff snippets, Part C templates, Part D usage and v1 upgrade |
 | `contracts/` | JSON Schema contracts for agent registry, config, handoff, plan, result, run, task |
-| `orchestrator/` | Multi-agent coordination engine, runtime adapters, governance (quarantine, telemetry, approvals, budget guard), stdio MCP server (`agentic mcp`), live dashboard (`agentic watch`), and CLI |
+| `orchestrator/` | Multi-agent coordination engine, runtime adapters, governance (scope check, quarantine, approvals, plan seal and audit chain, state guard, budget guard, telemetry), stdio MCP server (`agentic mcp`), live dashboard (`agentic watch`), and the `agentic` CLI |
 | `integrations/` | Host-native integrations and active lock guard hooks for Antigravity, Claude Code, Codex, and Gemini CLI |
-| `docs/architecture/` | Architecture overview, ADRs, state machine, threat model, and budget guard |
+| `docs/architecture/` | Architecture overview, how a governed task runs ([`task-lifecycle.md`](docs/architecture/task-lifecycle.md)), ADRs, state machine, threat model, and budget guard |
 | [`docs/empirical-evaluation.md`](docs/empirical-evaluation.md) | Empirical benchmark and token economics: 26x token reduction, context compounding math, and multi-agent safety matrix |
 | [`kit/`](kit/README.md) | Optional hooks (Claude Code, Codex, Cursor, OpenCode and Antigravity adapters over one core), scripts in PowerShell and sh (including `agentic-sync` for hidden mode and the commit message checker), skills suite, the installer, `doctor`, and tests |
 | [`kit/commit-format.md`](kit/commit-format.md) | Commit message rules |
@@ -428,7 +447,7 @@ Always pin to a commit SHA. The rules block is the same across v2.x unless the c
 | v2.0.0 | `5baef69cde25b196ad2c0cb19fc9595fa50e80ab` | First v2 |
 | v1 | `e6061fec3e4388efd73d2b0e62525972e3f1acc1` | v1 rules, no kit; stays valid for projects that remain on v1 |
 
-From v2.4.0 on, every release also has a git tag and a GitHub release; pin the tag's commit SHA the same way.
+From v2.4.0 on, every release also has a git tag and a GitHub release; pin the tag's commit SHA the same way. The tags `exp-pilot-f0` (`2f9900d`) and `exp-main-f1` (`1d23474`) are research freezes of the orchestrator, not releases.
 
 ## Contributing
 
